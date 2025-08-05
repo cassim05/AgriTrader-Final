@@ -72,24 +72,25 @@ export default function AdminLoginScreen() {
     }
 
     try {
-      // First, validate credentials without 2FA
-      const isValidCredentials = await validateCredentials(email.trim(), password);
+      // Attempt login without 2FA first to validate credentials
+      const loginResult = await login(email.trim(), password);
       
-      if (isValidCredentials) {
-        // Check if user requires 2FA
-        if (email.includes('admin') || email.includes('superadmin')) {
+      if (loginResult === false) {
+        // Check if this is a 2FA requirement or credential failure
+        const isValidCredentials = await validateCredentials(email.trim(), password);
+        
+        if (isValidCredentials && (email.includes('admin') || email.includes('superadmin'))) {
+          // Credentials are valid but 2FA is required
           setRequiresTwoFactor(true);
           setCodeExpiry(300); // 5 minutes
-          Alert.alert('2FA Required', 'A verification code has been sent. Please enter your 6-digit code.');
+          Alert.alert('2FA Required', 'Please enter your 6-digit verification code to complete login.');
         } else {
-          // Regular login for non-admin users
-          const success = await login(email.trim(), password);
-          if (success) {
-            router.replace('/admin/dashboard');
-          }
+          // Invalid credentials
+          Alert.alert('Error', 'Invalid email or password');
         }
-      } else {
-        Alert.alert('Error', 'Invalid email or password');
+      } else if (loginResult === true) {
+        // Login successful without 2FA (shouldn't happen for admin users)
+        router.replace('/admin/dashboard');
       }
     } catch (error) {
       console.error('Login error:', error);
@@ -120,18 +121,27 @@ export default function AdminLoginScreen() {
       return;
     }
 
+    if (twoFactorCode.length !== 6) {
+      Alert.alert('Error', 'Please enter a valid 6-digit code');
+      return;
+    }
+
     if (codeExpiry <= 0) {
       Alert.alert('Code Expired', 'Your 2FA code has expired. Please request a new one.');
       return;
     }
 
     try {
-      const success = await login(email.trim(), password, twoFactorCode);
+      const success = await login(email.trim(), password, twoFactorCode.trim());
       
       if (success) {
         // Reset attempts and redirect
         setTwoFactorAttempts(0);
-        router.replace('/admin/dashboard');
+        setIsLocked(false);
+        setLockoutTime(0);
+        Alert.alert('Success', 'Login successful! Redirecting to admin dashboard...', [
+          { text: 'OK', onPress: () => router.replace('/admin/dashboard') }
+        ]);
       } else {
         // Handle failed 2FA attempt
         const newAttempts = twoFactorAttempts + 1;
