@@ -489,16 +489,17 @@ export default function ListingDetailScreen() {
         paymentType="listing_purchase"
         amount={listing.price}
         description={`Purchase: ${listing.title}`}
-        listing={listing}
         metadata={{
           listingId: listing.id,
           sellerId: listing.sellerId,
           buyerId: user?.id,
           isOffer: false
         }}
-        onSuccess={(transactionId?: string) => {
+        onSuccess={(transactionId) => {
+          if (!transactionId) return;
+          
           // Find the escrow transaction and show confirmation modal
-          const escrowTransaction = transactionId ? getEscrowTransactionByTransactionId(transactionId) : null;
+          const escrowTransaction = getEscrowTransactionByTransactionId(transactionId);
           if (escrowTransaction) {
             setSelectedEscrowTransaction(escrowTransaction);
             setUserType(user?.id === listing.sellerId ? 'seller' : 'buyer');

@@ -10,7 +10,7 @@ import {
   Alert,
   Platform,
 } from 'react-native';
-import { X, CreditCard, DollarSign, Shield, Star } from 'lucide-react-native';
+import { X, CreditCard, DollarSign, Shield, Star, ShoppingCart } from 'lucide-react-native';
 import { Colors } from '@/constants/colors';
 import { PAYMENT_CONFIG, SUBSCRIPTION_PLANS, VERIFICATION_TYPES, PRICING } from '@/constants/payment';
 import { usePayment } from '@/hooks/payment-store';
@@ -65,10 +65,12 @@ export function PaymentModal({
           : SUBSCRIPTION_PLANS.premium.monthlyPrice;
       case 'donation':
         return PRICING.MINIMUM_DONATION;
+      case 'listing_purchase':
+        return amount || 0;
       default:
         return 0;
     }
-  }, [paymentType, metadata]);
+  }, [paymentType, metadata, amount]);
 
   const getDefaultDescription = useCallback((): string => {
     switch (paymentType) {
@@ -80,10 +82,12 @@ export function PaymentModal({
         return `${metadata?.subscriptionPlan || 'Premium'} subscription`;
       case 'donation':
         return 'Donation to support animal welfare';
+      case 'listing_purchase':
+        return description || 'Listing purchase';
       default:
         return 'Payment';
     }
-  }, [paymentType, metadata]);
+  }, [paymentType, metadata, description]);
 
   const initializePayment = useCallback(async () => {
     if (!user || !paymentHook) return;
@@ -137,7 +141,7 @@ export function PaymentModal({
     );
   }
   
-  const { processPayment, isLoading } = paymentHook;
+  const { processPayment, processEscrowPayment, isLoading } = paymentHook;
 
 
 
@@ -159,15 +163,39 @@ export function PaymentModal({
       paymentIntent.amount = donationAmount;
     }
 
-    const transactionId = await processPayment(paymentIntent, user.id, 'card_mock');
-    
-    if (transactionId) {
-      setStep('success');
-      setTimeout(() => {
-        onSuccess?.(transactionId);
-        onClose();
-        resetForm();
-      }, 2000);
+    // Use escrow payment for listing purchases
+    if (paymentType === 'listing_purchase' && metadata?.sellerId) {
+      const result = await processEscrowPayment(
+        paymentIntent.amount,
+        'card', // payment method
+        metadata.listingId || '',
+        metadata.sellerId,
+        user.id,
+        metadata.offerId
+      );
+      
+      if (result.success) {
+        setStep('success');
+        setTimeout(() => {
+          onSuccess?.(result.transactionId);
+          onClose();
+          resetForm();
+        }, 2000);
+      } else {
+        Alert.alert('Payment Failed', result.error || 'Failed to process payment');
+      }
+    } else {
+      // Use regular payment for other types
+      const transactionId = await processPayment(paymentIntent, user.id, 'card_mock');
+      
+      if (transactionId) {
+        setStep('success');
+        setTimeout(() => {
+          onSuccess?.(transactionId);
+          onClose();
+          resetForm();
+        }, 2000);
+      }
     }
   };
 
@@ -210,6 +238,7 @@ export function PaymentModal({
           {paymentType === 'verification' && <Shield size={32} color={Colors.primary} />}
           {paymentType === 'subscription' && <CreditCard size={32} color={Colors.info} />}
           {paymentType === 'donation' && <DollarSign size={32} color={Colors.success} />}
+        {paymentType === 'listing_purchase' && <ShoppingCart size={32} color={Colors.primary} />}
         </View>
         
         <Text style={styles.paymentTitle}>{paymentIntent?.description}</Text>
@@ -246,7 +275,7 @@ export function PaymentModal({
               onPress={() => setSelectedProvider(key.toLowerCase())}
               testID={`provider-${key.toLowerCase()}`}
             >
-              <Text style={styles.providerName}>{(provider as any).name || key.charAt(0).toUpperCase() + key.slice(1)}</Text>
+              <Text style={styles.providerName}>{key.charAt(0).toUpperCase() + key.slice(1)}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -351,7 +380,10 @@ export function PaymentModal({
       </View>
       <Text style={styles.successTitle}>Payment Successful!</Text>
       <Text style={styles.successMessage}>
-        Your payment has been processed successfully.
+        {paymentType === 'listing_purchase' 
+          ? 'Your payment has been secured in escrow. Both parties must confirm completion to release funds.'
+          : 'Your payment has been processed successfully.'
+        }
       </Text>
     </View>
   );
