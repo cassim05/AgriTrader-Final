@@ -87,6 +87,7 @@ export interface Payment {
     sellerId?: string;
     buyerId?: string;
     isOffer?: boolean;
+    offerId?: string;
   };
   createdAt: string;
   updatedAt: string;
