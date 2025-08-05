@@ -15,7 +15,7 @@ import { Colors } from '@/constants/colors';
 import { PAYMENT_CONFIG, SUBSCRIPTION_PLANS, VERIFICATION_TYPES, PRICING } from '@/constants/payment';
 import { usePayment } from '@/hooks/payment-store';
 import { useAuth } from '@/hooks/auth-store';
-import { Payment, PaymentIntent } from '@/types';
+import { Payment, PaymentIntent, Listing } from '@/types';
 import { Button } from './Button';
 
 interface PaymentModalProps {
@@ -25,6 +25,7 @@ interface PaymentModalProps {
   amount?: number;
   description?: string;
   metadata?: Payment['metadata'];
+  listing?: Listing;
   onSuccess?: (transactionId?: string) => void;
 }
 
@@ -35,6 +36,7 @@ export function PaymentModal({
   amount,
   description,
   metadata,
+  listing,
   onSuccess,
 }: PaymentModalProps) {
   const { user } = useAuth();
