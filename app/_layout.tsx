@@ -8,6 +8,7 @@ import { AuthContext } from "@/hooks/auth-store";
 import { ListingsContext } from "@/hooks/listings-store";
 import { MessagesContext } from "@/hooks/messages-store";
 import { OffersContext } from "@/hooks/offers-store";
+import { PaymentContext } from "@/hooks/payment-store";
 import { Colors } from "@/constants/colors";
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
@@ -98,10 +99,12 @@ export default function RootLayout() {
         <ListingsContext>
           <MessagesContext>
             <OffersContext>
-              <GestureHandlerRootView style={{ flex: 1 }}>
-                <StatusBar style="dark" />
-                <RootLayoutNav />
-              </GestureHandlerRootView>
+              <PaymentContext>
+                <GestureHandlerRootView style={{ flex: 1 }}>
+                  <StatusBar style="dark" />
+                  <RootLayoutNav />
+                </GestureHandlerRootView>
+              </PaymentContext>
             </OffersContext>
           </MessagesContext>
         </ListingsContext>
