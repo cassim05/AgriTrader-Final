@@ -4,12 +4,17 @@ export interface User {
   name: string;
   phone?: string;
   location?: string;
-  role: 'user' | 'admin';
+  role: 'user' | 'admin' | 'superadmin' | 'moderator';
   isVerified?: boolean;
   verificationBadge?: 'breeder' | 'shelter' | 'rescue';
   subscriptionPlan?: 'basic' | 'premium' | 'pro';
   subscriptionStatus?: 'active' | 'cancelled' | 'expired';
   subscriptionUntil?: string;
+  twoFactorEnabled?: boolean;
+  lastLogin?: string;
+  permissions?: string[];
+  isSuspended?: boolean;
+  suspendedUntil?: string;
   createdAt: string;
 }
 
@@ -307,18 +312,26 @@ export interface EscrowTransaction {
     sellerConfirmation: boolean;
     autoReleaseAfterDays: number;
     requiresSellerShipping: boolean;
+    requiresAdminApproval?: boolean;
+    riskLevel?: 'low' | 'medium' | 'high';
   };
   confirmations: {
     buyerConfirmed: boolean;
     buyerConfirmedAt?: string;
     sellerConfirmed: boolean;
     sellerConfirmedAt?: string;
+    adminApproved?: boolean;
+    adminApprovedAt?: string;
+    adminApprovedBy?: string;
   };
-  status: 'held' | 'released' | 'disputed' | 'refunded' | 'expired';
+  status: 'held' | 'released' | 'disputed' | 'refunded' | 'expired' | 'pending_admin_approval' | 'flagged';
   releasedAt?: string;
-  releasedBy?: 'buyer' | 'seller' | 'admin' | 'auto' | 'dual_confirmation';
+  releasedBy?: 'buyer' | 'seller' | 'admin' | 'superadmin' | 'auto' | 'dual_confirmation';
   disputeDeadline: string;
   autoReleaseDate: string;
+  riskScore?: number;
+  flaggedReason?: string;
+  auditLog: AuditLogEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -412,6 +425,81 @@ export interface Offer {
     message?: string;
     createdAt: string;
   };
+  transactionId?: string;
+  escrowId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  performedBy: string;
+  performedByRole: string;
+  details: Record<string, any>;
+  ipAddress?: string;
+  userAgent?: string;
+}
+
+export interface AdminRole {
+  id: string;
+  name: string;
+  permissions: AdminPermission[];
+  description: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminPermission {
+  id: string;
+  name: string;
+  resource: string;
+  action: 'create' | 'read' | 'update' | 'delete' | 'approve' | 'reject' | 'suspend';
+  description: string;
+}
+
+export interface SecuritySettings {
+  twoFactorRequired: boolean;
+  sessionTimeout: number; // minutes
+  maxLoginAttempts: number;
+  lockoutDuration: number; // minutes
+  passwordMinLength: number;
+  requirePasswordChange: boolean;
+  allowedIpRanges?: string[];
+}
+
+export interface RiskAssessment {
+  transactionId: string;
+  riskScore: number; // 0-100
+  riskLevel: 'low' | 'medium' | 'high';
+  factors: {
+    userHistory: number;
+    transactionAmount: number;
+    locationRisk: number;
+    paymentMethodRisk: number;
+    velocityRisk: number;
+  };
+  recommendations: string[];
+  requiresManualReview: boolean;
+  createdAt: string;
+}
+
+export interface ComplianceRecord {
+  id: string;
+  transactionId: string;
+  kycStatus: 'pending' | 'verified' | 'rejected';
+  amlStatus: 'clear' | 'flagged' | 'under_review';
+  sanctionsCheck: 'clear' | 'flagged';
+  documents: {
+    type: string;
+    url: string;
+    verified: boolean;
+    verifiedAt?: string;
+  }[];
+  complianceOfficer?: string;
+  notes?: string;
   createdAt: string;
   updatedAt: string;
 }

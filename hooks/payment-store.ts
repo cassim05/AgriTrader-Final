@@ -14,7 +14,10 @@ import {
   PaymentMethod,
   EscrowTransaction,
   PaymentDispute,
-  AdminPaymentStats
+  AdminPaymentStats,
+  RiskAssessment,
+  ComplianceRecord,
+  AuditLogEntry
 } from '@/types';
 import { PAYMENT_CONFIG, CURRENCY_SYMBOLS, TRANSACTION_FEES } from '@/constants/payment';
 import { 
@@ -48,6 +51,8 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
   const [disputes, setDisputes] = useState<PaymentDispute[]>([]);
   const [currencyRates, setCurrencyRates] = useState<Record<string, Record<string, number>>>(mockCurrencyRates);
   const [selectedCurrency, setSelectedCurrency] = useState<string>('USD');
+  const [riskAssessments, setRiskAssessments] = useState<RiskAssessment[]>([]);
+  const [complianceRecords, setComplianceRecords] = useState<ComplianceRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -655,9 +660,21 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
     commission: number;
   }): Promise<string> => {
     try {
+      // Perform risk assessment
+      const riskAssessment = await assessTransactionRisk({
+        transactionId: escrowData.transactionId,
+        buyerId: escrowData.buyerId,
+        sellerId: escrowData.sellerId,
+        amount: escrowData.amount
+      });
+
       const holdDays = PAYMENT_CONFIG.escrowSettings.defaultHoldDays;
       const autoReleaseDate = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
       const disputeDeadline = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 14 days for disputes
+
+      // Determine if admin approval is required based on risk
+      const requiresAdminApproval = riskAssessment.riskLevel === 'high' || riskAssessment.requiresManualReview;
+      const initialStatus: EscrowTransaction['status'] = requiresAdminApproval ? 'pending_admin_approval' : 'held';
 
       const escrowTransaction: EscrowTransaction = {
         id: `escrow_${Date.now()}`,
@@ -673,21 +690,45 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
           buyerConfirmation: true,
           sellerConfirmation: true,
           autoReleaseAfterDays: holdDays,
-          requiresSellerShipping: false
+          requiresSellerShipping: false,
+          requiresAdminApproval,
+          riskLevel: riskAssessment.riskLevel
         },
         confirmations: {
           buyerConfirmed: false,
-          sellerConfirmed: false
+          sellerConfirmed: false,
+          adminApproved: !requiresAdminApproval // Auto-approve low risk transactions
         },
-        status: 'held',
+        status: initialStatus,
         disputeDeadline: disputeDeadline.toISOString(),
         autoReleaseDate: autoReleaseDate.toISOString(),
+        riskScore: riskAssessment.riskScore,
+        auditLog: [{
+          id: `audit_${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          action: 'escrow_created',
+          performedBy: 'system',
+          performedByRole: 'system',
+          details: {
+            riskScore: riskAssessment.riskScore,
+            riskLevel: riskAssessment.riskLevel,
+            requiresAdminApproval
+          }
+        }],
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
 
       const updatedEscrowTransactions = [...escrowTransactions, escrowTransaction];
       setEscrowTransactions(updatedEscrowTransactions);
+
+      // Store risk assessment
+      setRiskAssessments(prev => [...prev, riskAssessment]);
+
+      // Create compliance record for high-risk transactions
+      if (riskAssessment.riskLevel === 'high') {
+        await createComplianceRecord(escrowData.transactionId, escrowData.buyerId, escrowData.sellerId);
+      }
 
       return escrowTransaction.id;
     } catch (error) {
@@ -716,6 +757,11 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
         throw new Error('Unauthorized to confirm this transaction');
       }
 
+      // Check if transaction requires admin approval first
+      if (escrowTransaction.releaseConditions.requiresAdminApproval && !escrowTransaction.confirmations.adminApproved) {
+        throw new Error('Transaction requires admin approval before confirmation');
+      }
+
       // Update confirmations
       const updatedConfirmations = {
         ...escrowTransaction.confirmations,
@@ -723,14 +769,16 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
         [`${userType}ConfirmedAt`]: new Date().toISOString()
       };
 
-      // Check if both parties have confirmed
+      // Check if both parties have confirmed and admin has approved (if required)
       const bothConfirmed = updatedConfirmations.buyerConfirmed && updatedConfirmations.sellerConfirmed;
+      const adminApprovalSatisfied = !escrowTransaction.releaseConditions.requiresAdminApproval || updatedConfirmations.adminApproved;
+      const canRelease = bothConfirmed && adminApprovalSatisfied;
 
       let newStatus: EscrowTransaction['status'] = escrowTransaction.status;
       let releasedBy: EscrowTransaction['releasedBy'] | undefined;
       let releasedAt: string | undefined;
 
-      if (bothConfirmed) {
+      if (canRelease) {
         newStatus = 'released';
         releasedBy = 'dual_confirmation';
         releasedAt = new Date().toISOString();
@@ -738,6 +786,21 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
         // Process commission and seller payment
         await processEscrowRelease(escrowTransaction);
       }
+
+      // Add audit log entry
+      const auditEntry: AuditLogEntry = {
+        id: `audit_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        action: `${userType}_confirmed`,
+        performedBy: userId,
+        performedByRole: userType,
+        details: {
+          escrowId,
+          bothConfirmed,
+          canRelease,
+          newStatus
+        }
+      };
 
       // Update escrow transaction
       const updatedEscrowTransactions = escrowTransactions.map(et =>
@@ -748,6 +811,7 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
               status: newStatus,
               releasedBy,
               releasedAt,
+              auditLog: [...et.auditLog, auditEntry],
               updatedAt: new Date().toISOString()
             }
           : et
@@ -755,13 +819,13 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
       setEscrowTransactions(updatedEscrowTransactions);
 
       // Update main transaction status
-      if (bothConfirmed) {
+      if (canRelease) {
         await updateTransactionStatus(escrowTransaction.transactionId, 'completed');
       } else {
         await updateTransactionStatus(escrowTransaction.transactionId, 'awaiting_confirmation');
       }
 
-      return { success: true, released: bothConfirmed };
+      return { success: true, released: canRelease };
     } catch (error) {
       console.error('Error confirming transaction:', error);
       const errorMessage = error instanceof Error ? error.message : 'Failed to confirm transaction';
@@ -870,6 +934,246 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
     }
   };
 
+  // Risk Assessment and Compliance
+  const assessTransactionRisk = async (data: {
+    transactionId: string;
+    buyerId: string;
+    sellerId: string;
+    amount: number;
+  }): Promise<RiskAssessment> => {
+    try {
+      // Simulate risk assessment algorithm
+      const userHistoryScore = Math.random() * 30; // 0-30 points
+      const amountScore = Math.min(data.amount / 1000 * 20, 40); // 0-40 points based on amount
+      const locationScore = Math.random() * 15; // 0-15 points
+      const paymentMethodScore = Math.random() * 10; // 0-10 points
+      const velocityScore = Math.random() * 5; // 0-5 points
+      
+      const totalScore = userHistoryScore + amountScore + locationScore + paymentMethodScore + velocityScore;
+      
+      let riskLevel: 'low' | 'medium' | 'high';
+      let requiresManualReview = false;
+      const recommendations: string[] = [];
+      
+      if (totalScore < 30) {
+        riskLevel = 'low';
+        recommendations.push('Transaction approved for automatic processing');
+      } else if (totalScore < 70) {
+        riskLevel = 'medium';
+        recommendations.push('Monitor transaction closely');
+        recommendations.push('Consider additional verification');
+      } else {
+        riskLevel = 'high';
+        requiresManualReview = true;
+        recommendations.push('Requires manual admin approval');
+        recommendations.push('Verify user identity and transaction details');
+        recommendations.push('Consider additional compliance checks');
+      }
+      
+      const riskAssessment: RiskAssessment = {
+        transactionId: data.transactionId,
+        riskScore: Math.round(totalScore),
+        riskLevel,
+        factors: {
+          userHistory: Math.round(userHistoryScore),
+          transactionAmount: Math.round(amountScore),
+          locationRisk: Math.round(locationScore),
+          paymentMethodRisk: Math.round(paymentMethodScore),
+          velocityRisk: Math.round(velocityScore)
+        },
+        recommendations,
+        requiresManualReview,
+        createdAt: new Date().toISOString()
+      };
+      
+      return riskAssessment;
+    } catch (error) {
+      console.error('Error assessing transaction risk:', error);
+      // Return low risk as fallback
+      return {
+        transactionId: data.transactionId,
+        riskScore: 10,
+        riskLevel: 'low',
+        factors: {
+          userHistory: 5,
+          transactionAmount: 2,
+          locationRisk: 1,
+          paymentMethodRisk: 1,
+          velocityRisk: 1
+        },
+        recommendations: ['Risk assessment failed, defaulting to low risk'],
+        requiresManualReview: false,
+        createdAt: new Date().toISOString()
+      };
+    }
+  };
+  
+  const createComplianceRecord = async (
+    transactionId: string,
+    buyerId: string,
+    sellerId: string
+  ): Promise<void> => {
+    try {
+      const complianceRecord: ComplianceRecord = {
+        id: `compliance_${Date.now()}`,
+        transactionId,
+        kycStatus: 'pending',
+        amlStatus: 'under_review',
+        sanctionsCheck: 'clear',
+        documents: [],
+        notes: 'High-risk transaction flagged for compliance review',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      
+      setComplianceRecords(prev => [...prev, complianceRecord]);
+    } catch (error) {
+      console.error('Error creating compliance record:', error);
+    }
+  };
+  
+  const adminApproveEscrow = async (
+    escrowId: string,
+    adminId: string,
+    adminRole: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setIsLoading(true);
+      setError(null);
+      
+      const escrowTransaction = escrowTransactions.find(et => et.id === escrowId);
+      if (!escrowTransaction) {
+        throw new Error('Escrow transaction not found');
+      }
+      
+      if (!escrowTransaction.releaseConditions.requiresAdminApproval) {
+        throw new Error('This transaction does not require admin approval');
+      }
+      
+      // Add audit log entry
+      const auditEntry: AuditLogEntry = {
+        id: `audit_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        action: 'admin_approved_escrow',
+        performedBy: adminId,
+        performedByRole: adminRole,
+        details: {
+          escrowId,
+          previousStatus: escrowTransaction.status,
+          riskScore: escrowTransaction.riskScore
+        }
+      };
+      
+      // Update escrow transaction
+      const updatedEscrowTransactions = escrowTransactions.map(et =>
+        et.id === escrowId
+          ? {
+              ...et,
+              confirmations: {
+                ...et.confirmations,
+                adminApproved: true,
+                adminApprovedAt: new Date().toISOString(),
+                adminApprovedBy: adminId
+              },
+              status: 'held' as const,
+              auditLog: [...et.auditLog, auditEntry],
+              updatedAt: new Date().toISOString()
+            }
+          : et
+      );
+      setEscrowTransactions(updatedEscrowTransactions);
+      
+      // Update main transaction status
+      await updateTransactionStatus(escrowTransaction.transactionId, 'held_in_escrow');
+      
+      return { success: true };
+    } catch (error) {
+      console.error('Error approving escrow:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to approve escrow';
+      setError(errorMessage);
+      return { success: false, error: errorMessage };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+  
+  const adminRejectEscrow = async (
+    escrowId: string,
+    adminId: string,
+    adminRole: string,
+    reason: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setIsLoading(true);
+      setError(null);
+      
+      const escrowTransaction = escrowTransactions.find(et => et.id === escrowId);
+      if (!escrowTransaction) {
+        throw new Error('Escrow transaction not found');
+      }
+      
+      // Add audit log entry
+      const auditEntry: AuditLogEntry = {
+        id: `audit_${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        action: 'admin_rejected_escrow',
+        performedBy: adminId,
+        performedByRole: adminRole,
+        details: {
+          escrowId,
+          reason,
+          previousStatus: escrowTransaction.status,
+          riskScore: escrowTransaction.riskScore
+        }
+      };
+      
+      // Update escrow transaction
+      const updatedEscrowTransactions = escrowTransactions.map(et =>
+        et.id === escrowId
+          ? {
+              ...et,
+              status: 'flagged' as const,
+              flaggedReason: reason,
+              auditLog: [...et.auditLog, auditEntry],
+              updatedAt: new Date().toISOString()
+            }
+          : et
+      );
+      setEscrowTransactions(updatedEscrowTransactions);
+      
+      // Automatically refund the transaction
+      await refundEscrowTransaction(escrowId, `Admin rejection: ${reason}`);
+      
+      return { success: true };
+    } catch (error) {
+      console.error('Error rejecting escrow:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to reject escrow';
+      setError(errorMessage);
+      return { success: false, error: errorMessage };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+  
+  const getEscrowTransactionsRequiringApproval = (): EscrowTransaction[] => {
+    return escrowTransactions.filter(et => 
+      et.status === 'pending_admin_approval' && 
+      et.releaseConditions.requiresAdminApproval &&
+      !et.confirmations.adminApproved
+    );
+  };
+  
+  const getFlaggedTransactions = (): EscrowTransaction[] => {
+    return escrowTransactions.filter(et => et.status === 'flagged');
+  };
+  
+  const getHighRiskTransactions = (): EscrowTransaction[] => {
+    return escrowTransactions.filter(et => 
+      et.releaseConditions.riskLevel === 'high' || 
+      (et.riskScore && et.riskScore > 70)
+    );
+  };
+  
   const getTransactionStats = () => {
     const totalTransactions = transactions.length;
     const completedTransactions = transactions.filter(t => t.status === 'completed');
@@ -884,7 +1188,11 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
       totalCommission,
       averageTransaction,
       pendingTransactions: transactions.filter(t => t.status === 'pending').length,
-      disputedTransactions: transactions.filter(t => t.status === 'disputed').length
+      disputedTransactions: transactions.filter(t => t.status === 'disputed').length,
+      escrowTransactions: escrowTransactions.length,
+      pendingApproval: getEscrowTransactionsRequiringApproval().length,
+      flaggedTransactions: getFlaggedTransactions().length,
+      highRiskTransactions: getHighRiskTransactions().length
     };
   };
 
@@ -935,6 +1243,19 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
     formatCurrency,
     updateSelectedCurrency,
     getTransactionStats,
+    
+    // Risk Assessment and Compliance
+    riskAssessments,
+    complianceRecords,
+    assessTransactionRisk,
+    createComplianceRecord,
+    
+    // Admin Functions
+    adminApproveEscrow,
+    adminRejectEscrow,
+    getEscrowTransactionsRequiringApproval,
+    getFlaggedTransactions,
+    getHighRiskTransactions,
     
     // Config
     paymentConfig: PAYMENT_CONFIG,

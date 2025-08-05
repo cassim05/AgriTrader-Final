@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import createContextHook from '@nkzw/create-context-hook';
 import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
-import { User } from '@/types';
+import { User, AdminRole, AdminPermission, SecuritySettings, AuditLogEntry } from '@/types';
 import { mockUsers } from '@/mocks/users';
 
 // In a real app, this would be replaced with actual authentication logic
@@ -12,9 +12,22 @@ export const [AuthContext, useAuth] = createContextHook(() => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [adminRoles, setAdminRoles] = useState<AdminRole[]>([]);
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>({
+    twoFactorRequired: true,
+    sessionTimeout: 60,
+    maxLoginAttempts: 3,
+    lockoutDuration: 30,
+    passwordMinLength: 8,
+    requirePasswordChange: false
+  });
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
+  const [loginAttempts, setLoginAttempts] = useState<Record<string, { count: number; lastAttempt: string; lockedUntil?: string }>>({});
 
   useEffect(() => {
     loadUser();
+    loadAdminRoles();
+    loadAuditLog();
   }, []);
 
   const loadUser = async () => {
@@ -22,8 +35,30 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       setIsLoading(true);
       const storedUser = await AsyncStorage.getItem(STORAGE_KEY);
       if (storedUser) {
-        setUser(JSON.parse(storedUser));
+        const userData = JSON.parse(storedUser);
+        
+        // Check if user is suspended
+        if (userData.isSuspended && userData.suspendedUntil) {
+          const suspendedUntil = new Date(userData.suspendedUntil);
+          if (suspendedUntil > new Date()) {
+            Alert.alert('Account Suspended', `Your account is suspended until ${suspendedUntil.toLocaleDateString()}`);
+            await logout();
+            return;
+          } else {
+            // Suspension expired, clear it
+            userData.isSuspended = false;
+            userData.suspendedUntil = undefined;
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(userData));
+          }
+        }
+        
+        setUser(userData);
         setIsAuthenticated(true);
+        
+        // Update last login
+        if (userData.id) {
+          await updateLastLogin(userData.id);
+        }
       }
     } catch (error) {
       console.error('Failed to load user:', error);
@@ -31,28 +66,104 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       setIsLoading(false);
     }
   };
+  
+  const loadAdminRoles = async () => {
+    try {
+      const storedRoles = await AsyncStorage.getItem('admin-roles');
+      if (storedRoles) {
+        setAdminRoles(JSON.parse(storedRoles));
+      } else {
+        // Initialize default admin roles
+        const defaultRoles = getDefaultAdminRoles();
+        setAdminRoles(defaultRoles);
+        await AsyncStorage.setItem('admin-roles', JSON.stringify(defaultRoles));
+      }
+    } catch (error) {
+      console.error('Failed to load admin roles:', error);
+    }
+  };
+  
+  const loadAuditLog = async () => {
+    try {
+      const storedLog = await AsyncStorage.getItem('audit-log');
+      if (storedLog) {
+        setAuditLog(JSON.parse(storedLog));
+      }
+    } catch (error) {
+      console.error('Failed to load audit log:', error);
+    }
+  };
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string, twoFactorCode?: string) => {
     try {
       setIsLoading(true);
+      
+      // Check if user is locked out
+      const userAttempts = loginAttempts[email.toLowerCase()];
+      if (userAttempts?.lockedUntil) {
+        const lockoutEnd = new Date(userAttempts.lockedUntil);
+        if (lockoutEnd > new Date()) {
+          Alert.alert('Account Locked', `Too many failed attempts. Try again after ${lockoutEnd.toLocaleTimeString()}`);
+          return false;
+        }
+      }
       
       // Simulate API call delay
       await new Promise(resolve => setTimeout(resolve, 1000));
       
-      // In a real app, this would be an API call to authenticate
+      // Find user
       const foundUser = mockUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
       
       if (!foundUser) {
+        await recordFailedLogin(email);
         Alert.alert('Error', 'Invalid email or password');
         return false;
       }
       
-      // In a real app, we would verify the password here
-      // For demo purposes, any password works
+      // Check if user is suspended
+      if (foundUser.isSuspended && foundUser.suspendedUntil) {
+        const suspendedUntil = new Date(foundUser.suspendedUntil);
+        if (suspendedUntil > new Date()) {
+          Alert.alert('Account Suspended', `Your account is suspended until ${suspendedUntil.toLocaleDateString()}`);
+          return false;
+        }
+      }
       
-      setUser(foundUser);
+      // Check 2FA for admin users
+      if ((foundUser.role === 'admin' || foundUser.role === 'superadmin') && securitySettings.twoFactorRequired) {
+        if (!twoFactorCode) {
+          Alert.alert('2FA Required', 'Two-factor authentication is required for admin accounts');
+          return false;
+        }
+        // In a real app, verify 2FA code here
+        if (twoFactorCode !== '123456') { // Mock 2FA code
+          await recordFailedLogin(email);
+          Alert.alert('Error', 'Invalid 2FA code');
+          return false;
+        }
+      }
+      
+      // Clear failed login attempts
+      const updatedAttempts = { ...loginAttempts };
+      delete updatedAttempts[email.toLowerCase()];
+      setLoginAttempts(updatedAttempts);
+      
+      // Update user with last login
+      const updatedUser = {
+        ...foundUser,
+        lastLogin: new Date().toISOString()
+      };
+      
+      setUser(updatedUser);
       setIsAuthenticated(true);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(foundUser));
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedUser));
+      
+      // Log successful login
+      await logAuditEvent('user_login', updatedUser.id, updatedUser.role, {
+        email: updatedUser.email,
+        loginTime: new Date().toISOString()
+      });
+      
       return true;
     } catch (error) {
       console.error('Login error:', error);
@@ -109,6 +220,14 @@ export const [AuthContext, useAuth] = createContextHook(() => {
 
   const logout = async () => {
     try {
+      // Log logout event
+      if (user) {
+        await logAuditEvent('user_logout', user.id, user.role, {
+          email: user.email,
+          logoutTime: new Date().toISOString()
+        });
+      }
+      
       await AsyncStorage.removeItem(STORAGE_KEY);
       setUser(null);
       setIsAuthenticated(false);
@@ -131,13 +250,187 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     }
   };
 
+  const recordFailedLogin = async (email: string) => {
+    const normalizedEmail = email.toLowerCase();
+    const now = new Date().toISOString();
+    const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now };
+    
+    const newCount = currentAttempts.count + 1;
+    const updatedAttempts = {
+      ...loginAttempts,
+      [normalizedEmail]: {
+        count: newCount,
+        lastAttempt: now,
+        lockedUntil: newCount >= securitySettings.maxLoginAttempts 
+          ? new Date(Date.now() + securitySettings.lockoutDuration * 60 * 1000).toISOString()
+          : undefined
+      }
+    };
+    
+    setLoginAttempts(updatedAttempts);
+  };
+  
+  const updateLastLogin = async (userId: string) => {
+    if (user && user.id === userId) {
+      const updatedUser = {
+        ...user,
+        lastLogin: new Date().toISOString()
+      };
+      setUser(updatedUser);
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedUser));
+    }
+  };
+  
+  const logAuditEvent = async (
+    action: string,
+    performedBy: string,
+    performedByRole: string,
+    details: Record<string, any>
+  ) => {
+    const auditEntry: AuditLogEntry = {
+      id: `audit_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      timestamp: new Date().toISOString(),
+      action,
+      performedBy,
+      performedByRole,
+      details,
+      ipAddress: '127.0.0.1', // In a real app, get actual IP
+      userAgent: 'AgriTrader Mobile App'
+    };
+    
+    const updatedLog = [auditEntry, ...auditLog].slice(0, 1000); // Keep last 1000 entries
+    setAuditLog(updatedLog);
+    await AsyncStorage.setItem('audit-log', JSON.stringify(updatedLog));
+  };
+  
+  const getDefaultAdminRoles = (): AdminRole[] => {
+    return [
+      {
+        id: 'superadmin',
+        name: 'Super Administrator',
+        description: 'Full system access with all permissions',
+        isActive: true,
+        permissions: [
+          { id: 'all', name: 'All Permissions', resource: '*', action: 'create', description: 'Full system access' },
+          { id: 'all_read', name: 'All Read', resource: '*', action: 'read', description: 'Read all resources' },
+          { id: 'all_update', name: 'All Update', resource: '*', action: 'update', description: 'Update all resources' },
+          { id: 'all_delete', name: 'All Delete', resource: '*', action: 'delete', description: 'Delete all resources' },
+          { id: 'all_approve', name: 'All Approve', resource: '*', action: 'approve', description: 'Approve all actions' },
+          { id: 'all_reject', name: 'All Reject', resource: '*', action: 'reject', description: 'Reject all actions' },
+          { id: 'all_suspend', name: 'All Suspend', resource: '*', action: 'suspend', description: 'Suspend users and transactions' }
+        ],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        id: 'admin',
+        name: 'Administrator',
+        description: 'Standard admin access with most permissions',
+        isActive: true,
+        permissions: [
+          { id: 'listings_read', name: 'Read Listings', resource: 'listings', action: 'read', description: 'View all listings' },
+          { id: 'listings_update', name: 'Update Listings', resource: 'listings', action: 'update', description: 'Edit listings' },
+          { id: 'listings_delete', name: 'Delete Listings', resource: 'listings', action: 'delete', description: 'Remove listings' },
+          { id: 'users_read', name: 'Read Users', resource: 'users', action: 'read', description: 'View user profiles' },
+          { id: 'users_suspend', name: 'Suspend Users', resource: 'users', action: 'suspend', description: 'Suspend user accounts' },
+          { id: 'transactions_read', name: 'Read Transactions', resource: 'transactions', action: 'read', description: 'View transactions' },
+          { id: 'escrow_approve', name: 'Approve Escrow', resource: 'escrow', action: 'approve', description: 'Approve escrow releases' },
+          { id: 'disputes_read', name: 'Read Disputes', resource: 'disputes', action: 'read', description: 'View payment disputes' },
+          { id: 'disputes_update', name: 'Resolve Disputes', resource: 'disputes', action: 'update', description: 'Resolve payment disputes' }
+        ],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        id: 'moderator',
+        name: 'Moderator',
+        description: 'Limited admin access for content moderation',
+        isActive: true,
+        permissions: [
+          { id: 'listings_read', name: 'Read Listings', resource: 'listings', action: 'read', description: 'View all listings' },
+          { id: 'listings_update', name: 'Update Listings', resource: 'listings', action: 'update', description: 'Edit listings' },
+          { id: 'users_read', name: 'Read Users', resource: 'users', action: 'read', description: 'View user profiles' },
+          { id: 'reports_read', name: 'Read Reports', resource: 'reports', action: 'read', description: 'View user reports' },
+          { id: 'reports_update', name: 'Handle Reports', resource: 'reports', action: 'update', description: 'Process user reports' }
+        ],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      }
+    ];
+  };
+  
+  const hasPermission = (resource: string, action: string): boolean => {
+    if (!user || !isAuthenticated) return false;
+    
+    // Superadmin has all permissions
+    if (user.role === 'superadmin') return true;
+    
+    // Find user's role
+    const userRole = adminRoles.find(role => role.id === user.role);
+    if (!userRole || !userRole.isActive) return false;
+    
+    // Check specific permission
+    return userRole.permissions.some(permission => 
+      (permission.resource === resource || permission.resource === '*') &&
+      (permission.action === action || permission.id === 'all')
+    );
+  };
+  
+  const canAccessEscrowAdmin = (): boolean => {
+    return hasPermission('escrow', 'read') || hasPermission('transactions', 'read');
+  };
+  
+  const canApproveEscrow = (): boolean => {
+    return hasPermission('escrow', 'approve');
+  };
+  
+  const canSuspendUsers = (): boolean => {
+    return hasPermission('users', 'suspend');
+  };
+  
+  const suspendUser = async (userId: string, reason: string, duration: number) => {
+    if (!canSuspendUsers()) {
+      Alert.alert('Access Denied', 'You do not have permission to suspend users');
+      return false;
+    }
+    
+    try {
+      const suspendedUntil = new Date(Date.now() + duration * 24 * 60 * 60 * 1000).toISOString();
+      
+      // In a real app, this would update the user in the database
+      // For now, we'll just log the action
+      await logAuditEvent('user_suspended', user?.id || 'unknown', user?.role || 'unknown', {
+        targetUserId: userId,
+        reason,
+        suspendedUntil,
+        duration
+      });
+      
+      Alert.alert('Success', `User suspended until ${new Date(suspendedUntil).toLocaleDateString()}`);
+      return true;
+    } catch (error) {
+      console.error('Error suspending user:', error);
+      Alert.alert('Error', 'Failed to suspend user');
+      return false;
+    }
+  };
+  
   return {
     user,
     isLoading,
     isAuthenticated,
+    adminRoles,
+    securitySettings,
+    auditLog,
     login,
     register,
     logout,
-    updateProfile
+    updateProfile,
+    logAuditEvent,
+    hasPermission,
+    canAccessEscrowAdmin,
+    canApproveEscrow,
+    canSuspendUsers,
+    suspendUser
   };
 });
