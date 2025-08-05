@@ -480,11 +480,34 @@ export default function ListingDetailScreen() {
       <PaymentModal
         visible={showPayment}
         onClose={() => setShowPayment(false)}
-        paymentType="premium"
+        paymentType="listing_purchase"
         amount={listing.price}
         description={`Purchase: ${listing.title}`}
+        listing={listing}
         metadata={{
-          listingId: listing.id
+          listingId: listing.id,
+          sellerId: listing.sellerId,
+          buyerId: user?.id,
+          isOffer: false
+        }}
+        onSuccess={(transactionId) => {
+          Alert.alert(
+            'Payment Secured!',
+            'Your payment has been secured in escrow. Both you and the seller will receive instructions to complete the transaction.',
+            [
+              {
+                text: 'View Messages',
+                onPress: () => {
+                  setShowPayment(false);
+                  router.push('/(tabs)/messages');
+                }
+              },
+              {
+                text: 'OK',
+                onPress: () => setShowPayment(false)
+              }
+            ]
+          );
         }}
       />
     </ScrollView>

@@ -222,20 +222,24 @@ export interface Transaction {
   amount: number;
   currency: string;
   commission: number;
-  status: 'pending' | 'processing' | 'held_in_escrow' | 'completed' | 'cancelled' | 'refunded' | 'disputed';
+  status: 'pending' | 'processing' | 'held_in_escrow' | 'completed' | 'cancelled' | 'refunded' | 'disputed' | 'awaiting_confirmation';
   paymentMethod: 'card' | 'mobile_money' | 'bank_transfer' | 'wallet' | 'crypto';
   provider: 'stripe' | 'paystack' | 'flutterwave' | 'coinbase' | 'mpesa' | 'mtn';
   providerTransactionId?: string;
+  escrowTransactionId?: string;
   escrowReleaseDate?: string;
   disputeReason?: string;
   refundReason?: string;
   metadata?: {
     buyerConfirmed?: boolean;
+    sellerConfirmed?: boolean;
     sellerShipped?: boolean;
     trackingNumber?: string;
     deliveryConfirmed?: boolean;
     originalAmount?: number;
     fee?: number;
+    confirmationDeadline?: string;
+    offerId?: string;
   };
   createdAt: string;
   updatedAt: string;
@@ -284,18 +288,32 @@ export interface PaymentMethod {
 export interface EscrowTransaction {
   id: string;
   transactionId: string;
+  listingId: string;
+  buyerId: string;
+  sellerId: string;
   amount: number;
   currency: string;
+  commission: number;
   holdUntil: string;
   releaseConditions: {
     buyerConfirmation: boolean;
+    sellerConfirmation: boolean;
     autoReleaseAfterDays: number;
     requiresSellerShipping: boolean;
   };
-  status: 'held' | 'released' | 'disputed' | 'refunded';
+  confirmations: {
+    buyerConfirmed: boolean;
+    buyerConfirmedAt?: string;
+    sellerConfirmed: boolean;
+    sellerConfirmedAt?: string;
+  };
+  status: 'held' | 'released' | 'disputed' | 'refunded' | 'expired';
   releasedAt?: string;
-  releasedBy?: 'buyer' | 'seller' | 'admin' | 'auto';
+  releasedBy?: 'buyer' | 'seller' | 'admin' | 'auto' | 'dual_confirmation';
+  disputeDeadline: string;
+  autoReleaseDate: string;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface PaymentDispute {

@@ -570,6 +570,297 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
     }
   };
 
+  // Escrow Payment Processing
+  const processEscrowPayment = async (
+    amount: number,
+    paymentMethodId: string,
+    listingId: string,
+    sellerId: string,
+    buyerId: string,
+    offerId?: string
+  ): Promise<{ success: boolean; transactionId?: string; escrowId?: string; error?: string }> => {
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      // Validate payment method
+      const paymentMethod = paymentMethods.find(pm => pm.id === paymentMethodId) || 
+        { id: paymentMethodId, type: paymentMethodId as any, provider: 'stripe' };
+
+      // Calculate commission and fees
+      const commission = amount * PAYMENT_CONFIG.commissionRate;
+      const fee = amount * TRANSACTION_FEES[paymentMethod.type as keyof typeof TRANSACTION_FEES];
+      const totalAmount = amount + fee;
+
+      // Simulate payment processing
+      await new Promise(resolve => setTimeout(resolve, 2000));
+
+      // Create main transaction
+      const transactionId = await createTransaction({
+        buyerId,
+        sellerId,
+        listingId,
+        amount: totalAmount,
+        currency: selectedCurrency,
+        paymentMethod: paymentMethod.type === 'bank_account' ? 'bank_transfer' : paymentMethod.type as Transaction['paymentMethod'],
+        provider: paymentMethod.provider as any,
+        metadata: {
+          originalAmount: amount,
+          fee: fee,
+          offerId: offerId,
+          confirmationDeadline: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString() // 3 days
+        }
+      });
+
+      // Create escrow transaction
+      const escrowId = await createEscrowTransaction({
+        transactionId,
+        listingId,
+        buyerId,
+        sellerId,
+        amount: totalAmount,
+        commission
+      });
+
+      // Update transaction status to held in escrow
+      await updateTransactionStatus(transactionId, 'held_in_escrow', {
+        escrowTransactionId: escrowId
+      });
+
+      // If using wallet, deduct balance
+      if (paymentMethod.type === 'wallet' && wallet) {
+        if (wallet.balance < totalAmount) {
+          throw new Error('Insufficient wallet balance');
+        }
+        await updateWalletBalance(-totalAmount, 'payment');
+      }
+
+      return { success: true, transactionId, escrowId };
+    } catch (error) {
+      console.error('Escrow payment processing error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Escrow payment failed';
+      setError(errorMessage);
+      return { success: false, error: errorMessage };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const createEscrowTransaction = async (escrowData: {
+    transactionId: string;
+    listingId: string;
+    buyerId: string;
+    sellerId: string;
+    amount: number;
+    commission: number;
+  }): Promise<string> => {
+    try {
+      const holdDays = PAYMENT_CONFIG.escrowSettings.defaultHoldDays;
+      const autoReleaseDate = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
+      const disputeDeadline = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000); // 14 days for disputes
+
+      const escrowTransaction: EscrowTransaction = {
+        id: `escrow_${Date.now()}`,
+        transactionId: escrowData.transactionId,
+        listingId: escrowData.listingId,
+        buyerId: escrowData.buyerId,
+        sellerId: escrowData.sellerId,
+        amount: escrowData.amount,
+        currency: selectedCurrency,
+        commission: escrowData.commission,
+        holdUntil: autoReleaseDate.toISOString(),
+        releaseConditions: {
+          buyerConfirmation: true,
+          sellerConfirmation: true,
+          autoReleaseAfterDays: holdDays,
+          requiresSellerShipping: false
+        },
+        confirmations: {
+          buyerConfirmed: false,
+          sellerConfirmed: false
+        },
+        status: 'held',
+        disputeDeadline: disputeDeadline.toISOString(),
+        autoReleaseDate: autoReleaseDate.toISOString(),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+      const updatedEscrowTransactions = [...escrowTransactions, escrowTransaction];
+      setEscrowTransactions(updatedEscrowTransactions);
+
+      return escrowTransaction.id;
+    } catch (error) {
+      console.error('Error creating escrow transaction:', error);
+      throw error;
+    }
+  };
+
+  const confirmTransaction = async (
+    escrowId: string,
+    userId: string,
+    userType: 'buyer' | 'seller'
+  ): Promise<{ success: boolean; released?: boolean; error?: string }> => {
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      const escrowTransaction = escrowTransactions.find(et => et.id === escrowId);
+      if (!escrowTransaction) {
+        throw new Error('Escrow transaction not found');
+      }
+
+      // Verify user authorization
+      if ((userType === 'buyer' && escrowTransaction.buyerId !== userId) ||
+          (userType === 'seller' && escrowTransaction.sellerId !== userId)) {
+        throw new Error('Unauthorized to confirm this transaction');
+      }
+
+      // Update confirmations
+      const updatedConfirmations = {
+        ...escrowTransaction.confirmations,
+        [`${userType}Confirmed`]: true,
+        [`${userType}ConfirmedAt`]: new Date().toISOString()
+      };
+
+      // Check if both parties have confirmed
+      const bothConfirmed = updatedConfirmations.buyerConfirmed && updatedConfirmations.sellerConfirmed;
+
+      let newStatus: EscrowTransaction['status'] = escrowTransaction.status;
+      let releasedBy: EscrowTransaction['releasedBy'] | undefined;
+      let releasedAt: string | undefined;
+
+      if (bothConfirmed) {
+        newStatus = 'released';
+        releasedBy = 'dual_confirmation';
+        releasedAt = new Date().toISOString();
+
+        // Process commission and seller payment
+        await processEscrowRelease(escrowTransaction);
+      }
+
+      // Update escrow transaction
+      const updatedEscrowTransactions = escrowTransactions.map(et =>
+        et.id === escrowId
+          ? {
+              ...et,
+              confirmations: updatedConfirmations,
+              status: newStatus,
+              releasedBy,
+              releasedAt,
+              updatedAt: new Date().toISOString()
+            }
+          : et
+      );
+      setEscrowTransactions(updatedEscrowTransactions);
+
+      // Update main transaction status
+      if (bothConfirmed) {
+        await updateTransactionStatus(escrowTransaction.transactionId, 'completed');
+      } else {
+        await updateTransactionStatus(escrowTransaction.transactionId, 'awaiting_confirmation');
+      }
+
+      return { success: true, released: bothConfirmed };
+    } catch (error) {
+      console.error('Error confirming transaction:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to confirm transaction';
+      setError(errorMessage);
+      return { success: false, error: errorMessage };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const processEscrowRelease = async (escrowTransaction: EscrowTransaction) => {
+    try {
+      const sellerAmount = escrowTransaction.amount - escrowTransaction.commission;
+      const commissionAmount = escrowTransaction.commission;
+
+      // Add commission to company wallet (simulated)
+      console.log(`Commission collected: ${commissionAmount} ${escrowTransaction.currency}`);
+
+      // Transfer to seller (in real app, this would be an actual transfer)
+      console.log(`Released to seller: ${sellerAmount} ${escrowTransaction.currency}`);
+
+      // Create wallet transactions for audit trail
+      const commissionTransaction = {
+        id: `commission_${Date.now()}`,
+        walletId: 'company_wallet',
+        type: 'commission' as const,
+        amount: commissionAmount,
+        currency: escrowTransaction.currency,
+        description: `Commission from transaction ${escrowTransaction.transactionId}`,
+        status: 'completed' as const,
+        relatedTransactionId: escrowTransaction.transactionId,
+        createdAt: new Date().toISOString()
+      };
+
+      console.log('Commission transaction recorded:', commissionTransaction);
+    } catch (error) {
+      console.error('Error processing escrow release:', error);
+      throw error;
+    }
+  };
+
+  const refundEscrowTransaction = async (
+    escrowId: string,
+    reason: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      const escrowTransaction = escrowTransactions.find(et => et.id === escrowId);
+      if (!escrowTransaction) {
+        throw new Error('Escrow transaction not found');
+      }
+
+      // Update escrow status
+      const updatedEscrowTransactions = escrowTransactions.map(et =>
+        et.id === escrowId
+          ? {
+              ...et,
+              status: 'refunded' as const,
+              releasedBy: 'admin' as const,
+              releasedAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            }
+          : et
+      );
+      setEscrowTransactions(updatedEscrowTransactions);
+
+      // Update main transaction
+      await updateTransactionStatus(escrowTransaction.transactionId, 'refunded', {
+        refundReason: reason
+      });
+
+      // Process refund to buyer (full amount, no commission)
+      if (wallet && escrowTransaction.buyerId === wallet.userId) {
+        await updateWalletBalance(escrowTransaction.amount, 'refund');
+      }
+
+      console.log(`Refunded ${escrowTransaction.amount} ${escrowTransaction.currency} to buyer`);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error processing escrow refund:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to process refund';
+      setError(errorMessage);
+      return { success: false, error: errorMessage };
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const getEscrowTransactionByTransactionId = (transactionId: string): EscrowTransaction | undefined => {
+    return escrowTransactions.find(et => et.transactionId === transactionId);
+  };
+
+  const getUserEscrowTransactions = (userId: string): EscrowTransaction[] => {
+    return escrowTransactions.filter(et => et.buyerId === userId || et.sellerId === userId);
+  };
+
   const updateSelectedCurrency = async (currency: string) => {
     try {
       setSelectedCurrency(currency);
@@ -630,6 +921,11 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
     createTransaction,
     updateTransactionStatus,
     processEnhancedPayment,
+    processEscrowPayment,
+    confirmTransaction,
+    refundEscrowTransaction,
+    getEscrowTransactionByTransactionId,
+    getUserEscrowTransactions,
     updateWalletBalance,
     addPaymentMethod,
     removePaymentMethod,

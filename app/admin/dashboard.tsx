@@ -14,19 +14,21 @@ import {
   Flag, 
   ChevronRight, 
   Eye, 
-  Trash2 
+  Trash2,
+  Shield
 } from 'lucide-react-native';
 import { useAuth } from '@/hooks/auth-store';
 import { useListings } from '@/hooks/listings-store';
 import { Colors } from '@/constants/colors';
 import { mockUsers } from '@/mocks/users';
+import { AdminEscrowDashboard } from '@/components/AdminEscrowDashboard';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
   const { listings, deleteListing } = useListings();
   
-  const [activeTab, setActiveTab] = useState<'listings' | 'users' | 'flagged'>('listings');
+  const [activeTab, setActiveTab] = useState<'listings' | 'users' | 'flagged' | 'escrow'>('listings');
   
   useEffect(() => {
     // Check if user is admin
@@ -217,13 +219,35 @@ export default function AdminDashboardScreen() {
             Flagged
           </Text>
         </TouchableOpacity>
+        
+        <TouchableOpacity 
+          style={[styles.tab, activeTab === 'escrow' && styles.activeTab]} 
+          onPress={() => setActiveTab('escrow')}
+        >
+          <Shield 
+            size={20} 
+            color={activeTab === 'escrow' ? Colors.primary : Colors.textLight} 
+          />
+          <Text 
+            style={[
+              styles.tabText, 
+              activeTab === 'escrow' && styles.activeTabText
+            ]}
+          >
+            Escrow
+          </Text>
+        </TouchableOpacity>
       </View>
       
-      <ScrollView style={styles.content}>
-        {activeTab === 'listings' && renderListings()}
-        {activeTab === 'users' && renderUsers()}
-        {activeTab === 'flagged' && renderFlagged()}
-      </ScrollView>
+      {activeTab === 'escrow' ? (
+        <AdminEscrowDashboard />
+      ) : (
+        <ScrollView style={styles.content}>
+          {activeTab === 'listings' && renderListings()}
+          {activeTab === 'users' && renderUsers()}
+          {activeTab === 'flagged' && renderFlagged()}
+        </ScrollView>
+      )}
     </View>
   );
 }
