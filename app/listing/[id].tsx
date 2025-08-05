@@ -490,7 +490,7 @@ export default function ListingDetailScreen() {
           buyerId: user?.id,
           isOffer: false
         }}
-        onSuccess={(transactionId) => {
+        onSuccess={(transactionId: string) => {
           Alert.alert(
             'Payment Secured!',
             'Your payment has been secured in escrow. Both you and the seller will receive instructions to complete the transaction.',

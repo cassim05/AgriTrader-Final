@@ -49,6 +49,8 @@ export interface Message {
     offerAmount?: number;
     offerStatus?: 'pending' | 'accepted' | 'rejected' | 'countered';
     actionRequired?: boolean;
+    transactionId?: string;
+    escrowId?: string;
   };
 }
 
@@ -65,7 +67,7 @@ export interface Conversation {
 export interface Payment {
   id: string;
   userId: string;
-  type: 'premium' | 'subscription' | 'verification' | 'donation';
+  type: 'premium' | 'subscription' | 'verification' | 'donation' | 'listing_purchase';
   amount: number;
   currency: string;
   status: 'pending' | 'paid' | 'failed' | 'refunded';
@@ -77,6 +79,9 @@ export interface Payment {
     subscriptionPlan?: string;
     duration?: number;
     verificationType?: 'breeder' | 'shelter' | 'rescue';
+    sellerId?: string;
+    buyerId?: string;
+    isOffer?: boolean;
   };
   createdAt: string;
   updatedAt: string;
@@ -240,6 +245,8 @@ export interface Transaction {
     fee?: number;
     confirmationDeadline?: string;
     offerId?: string;
+    escrowTransactionId?: string;
+    refundReason?: string;
   };
   createdAt: string;
   updatedAt: string;
