@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { X, CreditCard, DollarSign, Shield, Star } from 'lucide-react-native';
 import { Colors } from '@/constants/colors';
-import { PAYMENT_CONFIG, SUBSCRIPTION_PLANS, VERIFICATION_TYPES } from '@/constants/payment';
+import { PAYMENT_CONFIG, SUBSCRIPTION_PLANS, VERIFICATION_TYPES, PRICING } from '@/constants/payment';
 import { usePayment } from '@/hooks/payment-store';
 import { useAuth } from '@/hooks/auth-store';
 import { Payment, PaymentIntent } from '@/types';
@@ -53,16 +53,16 @@ export function PaymentModal({
     switch (paymentType) {
       case 'premium':
         return metadata?.duration === 7 
-          ? PAYMENT_CONFIG.PRICING.PREMIUM_LISTING_7_DAYS
-          : PAYMENT_CONFIG.PRICING.PREMIUM_LISTING_30_DAYS;
+          ? PRICING.PREMIUM_LISTING_7_DAYS
+          : PRICING.PREMIUM_LISTING_30_DAYS;
       case 'verification':
-        return PAYMENT_CONFIG.PRICING.VERIFICATION_BADGE;
+        return PRICING.VERIFICATION_BADGE;
       case 'subscription':
         return metadata?.subscriptionPlan?.includes('yearly')
           ? SUBSCRIPTION_PLANS.premium.yearlyPrice
           : SUBSCRIPTION_PLANS.premium.monthlyPrice;
       case 'donation':
-        return PAYMENT_CONFIG.PRICING.MINIMUM_DONATION;
+        return PRICING.MINIMUM_DONATION;
       default:
         return 0;
     }
@@ -150,8 +150,8 @@ export function PaymentModal({
 
     if (paymentType === 'donation' && customAmount) {
       const donationAmount = parseFloat(customAmount);
-      if (donationAmount < PAYMENT_CONFIG.PRICING.MINIMUM_DONATION) {
-        Alert.alert('Error', `Minimum donation amount is $${PAYMENT_CONFIG.PRICING.MINIMUM_DONATION}`);
+      if (donationAmount < PRICING.MINIMUM_DONATION) {
+        Alert.alert('Error', `Minimum donation amount is ${PRICING.MINIMUM_DONATION}`);
         return;
       }
       paymentIntent.amount = donationAmount;
@@ -219,7 +219,7 @@ export function PaymentModal({
               style={styles.amountInput}
               value={customAmount}
               onChangeText={setCustomAmount}
-              placeholder={`Minimum $${PAYMENT_CONFIG.PRICING.MINIMUM_DONATION}`}
+              placeholder={`Minimum ${PRICING.MINIMUM_DONATION}`}
               keyboardType="numeric"
               testID="donation-amount-input"
             />
@@ -234,7 +234,7 @@ export function PaymentModal({
       <View style={styles.providerSection}>
         <Text style={styles.sectionTitle}>Payment Method</Text>
         <View style={styles.providerOptions}>
-          {Object.entries(PAYMENT_CONFIG.PROVIDERS).map(([key, provider]) => (
+          {Object.entries(PAYMENT_CONFIG.providers).map(([key, provider]) => (
             <TouchableOpacity
               key={key}
               style={[
@@ -244,7 +244,7 @@ export function PaymentModal({
               onPress={() => setSelectedProvider(key.toLowerCase())}
               testID={`provider-${key.toLowerCase()}`}
             >
-              <Text style={styles.providerName}>{provider.name}</Text>
+              <Text style={styles.providerName}>{(provider as any).name || key.charAt(0).toUpperCase() + key.slice(1)}</Text>
             </TouchableOpacity>
           ))}
         </View>
