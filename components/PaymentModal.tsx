@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -38,7 +38,7 @@ export function PaymentModal({
   onSuccess,
 }: PaymentModalProps) {
   const { user } = useAuth();
-  const { createPaymentIntent, processPayment, isLoading, getPreferredProvider, getCurrency } = usePayment();
+  const paymentHook = usePayment();
   
   const [paymentIntent, setPaymentIntent] = useState<PaymentIntent | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>('stripe');
@@ -49,39 +49,7 @@ export function PaymentModal({
   const [customAmount, setCustomAmount] = useState<string>('');
   const [step, setStep] = useState<'details' | 'payment' | 'success'>('details');
 
-  useEffect(() => {
-    if (visible && user) {
-      initializePayment();
-    }
-  }, [visible, user, paymentType, amount, description, metadata]);
-
-  const initializePayment = async () => {
-    if (!user) return;
-
-    try {
-      const finalAmount = paymentType === 'donation' && customAmount 
-        ? parseFloat(customAmount) 
-        : amount || getDefaultAmount();
-      
-      const finalDescription = description || getDefaultDescription();
-      
-      const intent = await createPaymentIntent(
-        paymentType,
-        finalAmount,
-        finalDescription,
-        metadata,
-        user.location
-      );
-      
-      setPaymentIntent(intent);
-      setSelectedProvider(getPreferredProvider(user.location));
-    } catch (error) {
-      console.error('Failed to initialize payment:', error);
-      Alert.alert('Error', 'Failed to initialize payment. Please try again.');
-    }
-  };
-
-  const getDefaultAmount = (): number => {
+  const getDefaultAmount = useCallback((): number => {
     switch (paymentType) {
       case 'premium':
         return metadata?.duration === 7 
@@ -98,9 +66,9 @@ export function PaymentModal({
       default:
         return 0;
     }
-  };
+  }, [paymentType, metadata]);
 
-  const getDefaultDescription = (): string => {
+  const getDefaultDescription = useCallback((): string => {
     switch (paymentType) {
       case 'premium':
         return `Premium listing promotion for ${metadata?.duration || 30} days`;
@@ -113,7 +81,63 @@ export function PaymentModal({
       default:
         return 'Payment';
     }
-  };
+  }, [paymentType, metadata]);
+
+  const initializePayment = useCallback(async () => {
+    if (!user || !paymentHook) return;
+
+    try {
+      const finalAmount = paymentType === 'donation' && customAmount 
+        ? parseFloat(customAmount) 
+        : amount || getDefaultAmount();
+      
+      const finalDescription = description || getDefaultDescription();
+      
+      const intent = await paymentHook.createPaymentIntent(
+        paymentType,
+        finalAmount,
+        finalDescription,
+        metadata,
+        user.location
+      );
+      
+      setPaymentIntent(intent);
+      setSelectedProvider(paymentHook.getPreferredProvider(user.location));
+    } catch (error) {
+      console.error('Failed to initialize payment:', error);
+      Alert.alert('Error', 'Failed to initialize payment. Please try again.');
+    }
+  }, [user, paymentHook, paymentType, amount, description, metadata, customAmount, getDefaultAmount, getDefaultDescription]);
+
+  useEffect(() => {
+    if (visible && user && paymentHook) {
+      initializePayment();
+    }
+  }, [visible, user, paymentHook, initializePayment]);
+  
+  // Check if payment hook is properly initialized
+  if (!paymentHook) {
+    console.error('Payment hook not initialized');
+    return (
+      <Modal
+        visible={visible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={onClose}
+      >
+        <View style={styles.container}>
+          <View style={styles.centered}>
+            <Text>Payment system not available</Text>
+            <Button title="Close" onPress={onClose} />
+          </View>
+        </View>
+      </Modal>
+    );
+  }
+  
+  const { processPayment, isLoading } = paymentHook;
+
+
 
   const handlePayment = async () => {
     if (!paymentIntent || !user) return;
@@ -513,5 +537,11 @@ const styles = StyleSheet.create({
     color: Colors.textLight,
     textAlign: 'center',
     lineHeight: 24,
+  },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
   },
 });
