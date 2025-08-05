@@ -22,7 +22,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     requirePasswordChange: false
   });
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
-  const [loginAttempts, setLoginAttempts] = useState<Record<string, { count: number; lastAttempt: string; lockedUntil?: string }>>({});
+  const [loginAttempts, setLoginAttempts] = useState<Record<string, { count: number; lastAttempt: string; lockedUntil?: string; twoFactorAttempts?: number; twoFactorLockedUntil?: string }>>({});
 
   useEffect(() => {
     loadUser();
@@ -98,12 +98,35 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     try {
       setIsLoading(true);
       
-      // Check if user is locked out
+      // Check if user is locked out (general lockout)
       const userAttempts = loginAttempts[email.toLowerCase()];
       if (userAttempts?.lockedUntil) {
         const lockoutEnd = new Date(userAttempts.lockedUntil);
         if (lockoutEnd > new Date()) {
+          await logAuditEvent('login_attempt_blocked', 'unknown', 'unknown', {
+            email,
+            reason: 'account_locked',
+            lockoutEnd: lockoutEnd.toISOString(),
+            ipAddress: '127.0.0.1',
+            timestamp: new Date().toISOString()
+          });
           Alert.alert('Account Locked', `Too many failed attempts. Try again after ${lockoutEnd.toLocaleTimeString()}`);
+          return false;
+        }
+      }
+      
+      // Check 2FA lockout specifically
+      if (userAttempts?.twoFactorLockedUntil && twoFactorCode) {
+        const twoFactorLockoutEnd = new Date(userAttempts.twoFactorLockedUntil);
+        if (twoFactorLockoutEnd > new Date()) {
+          await logAuditEvent('2fa_attempt_blocked', 'unknown', 'unknown', {
+            email,
+            reason: '2fa_locked',
+            lockoutEnd: twoFactorLockoutEnd.toISOString(),
+            ipAddress: '127.0.0.1',
+            timestamp: new Date().toISOString()
+          });
+          Alert.alert('2FA Locked', `Too many failed 2FA attempts. Try again after ${twoFactorLockoutEnd.toLocaleTimeString()}`);
           return false;
         }
       }
@@ -115,7 +138,23 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       const foundUser = mockUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
       
       if (!foundUser) {
-        await recordFailedLogin(email);
+        await recordFailedLogin(email, 'invalid_credentials');
+        Alert.alert('Error', 'Invalid email or password');
+        return false;
+      }
+      
+      // Validate password (in real app, this would be hashed comparison)
+      const validCredentials = [
+        { email: 'admin@agritrader.com', password: 'password123' },
+        { email: 'superadmin@agritrader.com', password: 'superpass123' }
+      ];
+      
+      const isValidPassword = validCredentials.some(cred => 
+        cred.email.toLowerCase() === email.toLowerCase() && cred.password === password
+      );
+      
+      if (!isValidPassword) {
+        await recordFailedLogin(email, 'invalid_credentials');
         Alert.alert('Error', 'Invalid email or password');
         return false;
       }
@@ -124,6 +163,12 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       if (foundUser.isSuspended && foundUser.suspendedUntil) {
         const suspendedUntil = new Date(foundUser.suspendedUntil);
         if (suspendedUntil > new Date()) {
+          await logAuditEvent('login_attempt_suspended', foundUser.id, foundUser.role, {
+            email: foundUser.email,
+            suspendedUntil: suspendedUntil.toISOString(),
+            ipAddress: '127.0.0.1',
+            timestamp: new Date().toISOString()
+          });
           Alert.alert('Account Suspended', `Your account is suspended until ${suspendedUntil.toLocaleDateString()}`);
           return false;
         }
@@ -132,15 +177,33 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       // Check 2FA for admin users
       if ((foundUser.role === 'admin' || foundUser.role === 'superadmin') && securitySettings.twoFactorRequired) {
         if (!twoFactorCode) {
-          Alert.alert('2FA Required', 'Two-factor authentication is required for admin accounts');
-          return false;
+          // Log 2FA requirement
+          await logAuditEvent('2fa_required', foundUser.id, foundUser.role, {
+            email: foundUser.email,
+            ipAddress: '127.0.0.1',
+            timestamp: new Date().toISOString()
+          });
+          return false; // Don't show alert here, let the UI handle it
         }
-        // In a real app, verify 2FA code here
+        
+        // Verify 2FA code
         if (twoFactorCode !== '123456') { // Mock 2FA code
-          await recordFailedLogin(email);
-          Alert.alert('Error', 'Invalid 2FA code');
+          await recordFailed2FA(email);
+          await logAuditEvent('2fa_failed', foundUser.id, foundUser.role, {
+            email: foundUser.email,
+            code: twoFactorCode,
+            ipAddress: '127.0.0.1',
+            timestamp: new Date().toISOString()
+          });
           return false;
         }
+        
+        // Log successful 2FA
+        await logAuditEvent('2fa_success', foundUser.id, foundUser.role, {
+          email: foundUser.email,
+          ipAddress: '127.0.0.1',
+          timestamp: new Date().toISOString()
+        });
       }
       
       // Clear failed login attempts
@@ -159,14 +222,23 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedUser));
       
       // Log successful login
-      await logAuditEvent('user_login', updatedUser.id, updatedUser.role, {
+      await logAuditEvent('user_login_success', updatedUser.id, updatedUser.role, {
         email: updatedUser.email,
-        loginTime: new Date().toISOString()
+        loginTime: new Date().toISOString(),
+        ipAddress: '127.0.0.1',
+        userAgent: 'AgriTrader Mobile App',
+        twoFactorUsed: !!(twoFactorCode && (foundUser.role === 'admin' || foundUser.role === 'superadmin'))
       });
       
       return true;
     } catch (error) {
       console.error('Login error:', error);
+      await logAuditEvent('login_error', 'unknown', 'unknown', {
+        email,
+        error: error instanceof Error ? error.message : 'Unknown error',
+        ipAddress: '127.0.0.1',
+        timestamp: new Date().toISOString()
+      });
       Alert.alert('Error', 'Failed to login. Please try again.');
       return false;
     } finally {
@@ -250,24 +322,69 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     }
   };
 
-  const recordFailedLogin = async (email: string) => {
+  const recordFailedLogin = async (email: string, reason: string = 'invalid_credentials') => {
     const normalizedEmail = email.toLowerCase();
     const now = new Date().toISOString();
-    const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now };
+    const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now, twoFactorAttempts: 0 };
     
     const newCount = currentAttempts.count + 1;
+    const isLocked = newCount >= securitySettings.maxLoginAttempts;
+    const lockoutEnd = isLocked ? new Date(Date.now() + securitySettings.lockoutDuration * 60 * 1000).toISOString() : undefined;
+    
     const updatedAttempts = {
       ...loginAttempts,
       [normalizedEmail]: {
+        ...currentAttempts,
         count: newCount,
         lastAttempt: now,
-        lockedUntil: newCount >= securitySettings.maxLoginAttempts 
-          ? new Date(Date.now() + securitySettings.lockoutDuration * 60 * 1000).toISOString()
-          : undefined
+        lockedUntil: lockoutEnd
       }
     };
     
     setLoginAttempts(updatedAttempts);
+    
+    // Log failed attempt
+    await logAuditEvent('login_failed', 'unknown', 'unknown', {
+      email,
+      reason,
+      attemptCount: newCount,
+      isLocked,
+      lockoutEnd,
+      ipAddress: '127.0.0.1',
+      timestamp: now
+    });
+  };
+  
+  const recordFailed2FA = async (email: string) => {
+    const normalizedEmail = email.toLowerCase();
+    const now = new Date().toISOString();
+    const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now, twoFactorAttempts: 0 };
+    
+    const newTwoFactorCount = (currentAttempts.twoFactorAttempts || 0) + 1;
+    const isTwoFactorLocked = newTwoFactorCount >= 3; // 3 attempts for 2FA
+    const twoFactorLockoutEnd = isTwoFactorLocked ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : undefined; // 5 minutes
+    
+    const updatedAttempts = {
+      ...loginAttempts,
+      [normalizedEmail]: {
+        ...currentAttempts,
+        twoFactorAttempts: newTwoFactorCount,
+        twoFactorLockedUntil: twoFactorLockoutEnd,
+        lastAttempt: now
+      }
+    };
+    
+    setLoginAttempts(updatedAttempts);
+    
+    // Log failed 2FA attempt
+    await logAuditEvent('2fa_attempt_failed', 'unknown', 'unknown', {
+      email,
+      attemptCount: newTwoFactorCount,
+      isLocked: isTwoFactorLocked,
+      lockoutEnd: twoFactorLockoutEnd,
+      ipAddress: '127.0.0.1',
+      timestamp: now
+    });
   };
   
   const updateLastLogin = async (userId: string) => {

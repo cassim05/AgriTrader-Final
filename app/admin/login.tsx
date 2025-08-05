@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -11,7 +11,7 @@ import {
   ScrollView
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Shield, Eye, EyeOff, Lock, User } from 'lucide-react-native';
+import { Shield, Eye, EyeOff, Lock, User, Clock, RefreshCw } from 'lucide-react-native';
 import { useAuth } from '@/hooks/auth-store';
 import { Colors } from '@/constants/colors';
 
@@ -24,34 +24,164 @@ export default function AdminLoginScreen() {
   const [twoFactorCode, setTwoFactorCode] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [requiresTwoFactor, setRequiresTwoFactor] = useState<boolean>(false);
+  const [twoFactorAttempts, setTwoFactorAttempts] = useState<number>(0);
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [lockoutTime, setLockoutTime] = useState<number>(0);
+  const [codeExpiry, setCodeExpiry] = useState<number>(0);
+  const [isResending, setIsResending] = useState<boolean>(false);
 
-  const handleLogin = async () => {
+  // Timer effects
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (lockoutTime > 0) {
+      interval = setInterval(() => {
+        setLockoutTime(prev => {
+          if (prev <= 1) {
+            setIsLocked(false);
+            setTwoFactorAttempts(0);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => clearInterval(interval);
+  }, [lockoutTime]);
+
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (codeExpiry > 0) {
+      interval = setInterval(() => {
+        setCodeExpiry(prev => {
+          if (prev <= 1) {
+            Alert.alert('Code Expired', 'Your 2FA code has expired. Please request a new one.');
+            setTwoFactorCode('');
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => clearInterval(interval);
+  }, [codeExpiry]);
+
+  const handleInitialLogin = async () => {
     if (!email.trim() || !password.trim()) {
       Alert.alert('Error', 'Please enter both email and password');
       return;
     }
 
-    if (requiresTwoFactor && !twoFactorCode.trim()) {
-      Alert.alert('Error', 'Please enter your 2FA code');
-      return;
-    }
-
     try {
-      const success = await login(email.trim(), password, twoFactorCode || undefined);
+      // First, validate credentials without 2FA
+      const isValidCredentials = await validateCredentials(email.trim(), password);
       
-      if (success) {
-        router.replace('/admin/dashboard');
-      } else {
-        // Check if 2FA is required
-        if (!requiresTwoFactor && (email.includes('admin') || email.includes('superadmin'))) {
+      if (isValidCredentials) {
+        // Check if user requires 2FA
+        if (email.includes('admin') || email.includes('superadmin')) {
           setRequiresTwoFactor(true);
-          Alert.alert('2FA Required', 'Please enter your two-factor authentication code');
+          setCodeExpiry(300); // 5 minutes
+          Alert.alert('2FA Required', 'A verification code has been sent. Please enter your 6-digit code.');
+        } else {
+          // Regular login for non-admin users
+          const success = await login(email.trim(), password);
+          if (success) {
+            router.replace('/admin/dashboard');
+          }
         }
+      } else {
+        Alert.alert('Error', 'Invalid email or password');
       }
     } catch (error) {
       console.error('Login error:', error);
       Alert.alert('Error', 'Login failed. Please try again.');
     }
+  };
+
+  const validateCredentials = async (email: string, password: string): Promise<boolean> => {
+    // Simulate credential validation
+    const validCredentials = [
+      { email: 'admin@agritrader.com', password: 'password123' },
+      { email: 'superadmin@agritrader.com', password: 'superpass123' }
+    ];
+    
+    return validCredentials.some(cred => 
+      cred.email.toLowerCase() === email.toLowerCase() && cred.password === password
+    );
+  };
+
+  const handleTwoFactorLogin = async () => {
+    if (isLocked) {
+      Alert.alert('Account Locked', `Too many failed attempts. Try again in ${Math.ceil(lockoutTime / 60)} minutes.`);
+      return;
+    }
+
+    if (!twoFactorCode.trim()) {
+      Alert.alert('Error', 'Please enter your 2FA code');
+      return;
+    }
+
+    if (codeExpiry <= 0) {
+      Alert.alert('Code Expired', 'Your 2FA code has expired. Please request a new one.');
+      return;
+    }
+
+    try {
+      const success = await login(email.trim(), password, twoFactorCode);
+      
+      if (success) {
+        // Reset attempts and redirect
+        setTwoFactorAttempts(0);
+        router.replace('/admin/dashboard');
+      } else {
+        // Handle failed 2FA attempt
+        const newAttempts = twoFactorAttempts + 1;
+        setTwoFactorAttempts(newAttempts);
+        
+        if (newAttempts >= 3) {
+          setIsLocked(true);
+          setLockoutTime(300); // 5 minutes lockout
+          Alert.alert('Account Locked', 'Too many failed 2FA attempts. Account locked for 5 minutes.');
+        } else {
+          Alert.alert('Invalid Code', `Invalid 2FA code. ${3 - newAttempts} attempts remaining.`);
+        }
+        setTwoFactorCode('');
+      }
+    } catch (error) {
+      console.error('2FA Login error:', error);
+      Alert.alert('Error', '2FA verification failed. Please try again.');
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (isResending) return;
+    
+    setIsResending(true);
+    try {
+      // Simulate sending new code
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      setCodeExpiry(300); // Reset to 5 minutes
+      setTwoFactorCode('');
+      Alert.alert('Code Sent', 'A new verification code has been sent.');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to resend code. Please try again.');
+    } finally {
+      setIsResending(false);
+    }
+  };
+
+  const handleBackToLogin = () => {
+    setRequiresTwoFactor(false);
+    setTwoFactorCode('');
+    setTwoFactorAttempts(0);
+    setCodeExpiry(0);
+    setIsLocked(false);
+    setLockoutTime(0);
+  };
+
+  const formatTime = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
   return (
@@ -71,66 +201,143 @@ export default function AdminLoginScreen() {
         </View>
 
         <View style={styles.form}>
-          <View style={styles.inputContainer}>
-            <User size={20} color={Colors.textLight} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Admin Email"
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!isLoading}
-            />
-          </View>
+          {!requiresTwoFactor ? (
+            // Step 1: Email and Password
+            <>
+              <View style={styles.inputContainer}>
+                <User size={20} color={Colors.textLight} style={styles.inputIcon} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Admin Email"
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isLoading}
+                />
+              </View>
 
-          <View style={styles.inputContainer}>
-            <Lock size={20} color={Colors.textLight} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={!showPassword}
-              editable={!isLoading}
-            />
-            <TouchableOpacity
-              style={styles.eyeIcon}
-              onPress={() => setShowPassword(!showPassword)}
-            >
-              {showPassword ? (
-                <EyeOff size={20} color={Colors.textLight} />
-              ) : (
-                <Eye size={20} color={Colors.textLight} />
+              <View style={styles.inputContainer}>
+                <Lock size={20} color={Colors.textLight} style={styles.inputIcon} />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  editable={!isLoading}
+                />
+                <TouchableOpacity
+                  style={styles.eyeIcon}
+                  onPress={() => setShowPassword(!showPassword)}
+                >
+                  {showPassword ? (
+                    <EyeOff size={20} color={Colors.textLight} />
+                  ) : (
+                    <Eye size={20} color={Colors.textLight} />
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
+                onPress={handleInitialLogin}
+                disabled={isLoading}
+              >
+                <Text style={styles.loginButtonText}>
+                  {isLoading ? 'Verifying...' : 'Continue'}
+                </Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            // Step 2: Two-Factor Authentication
+            <>
+              <View style={styles.twoFactorHeader}>
+                <Text style={styles.twoFactorTitle}>Two-Factor Authentication</Text>
+                <Text style={styles.twoFactorSubtitle}>
+                  Enter the 6-digit code to complete your login
+                </Text>
+                {codeExpiry > 0 && (
+                  <View style={styles.timerContainer}>
+                    <Clock size={16} color={Colors.warning} />
+                    <Text style={styles.timerText}>
+                      Code expires in {formatTime(codeExpiry)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={[styles.inputContainer, isLocked && styles.inputDisabled]}>
+                <Shield size={20} color={isLocked ? Colors.textLight : Colors.primary} style={styles.inputIcon} />
+                <TextInput
+                  style={[styles.input, styles.codeInput]}
+                  placeholder="Enter 6-digit code"
+                  value={twoFactorCode}
+                  onChangeText={setTwoFactorCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  editable={!isLoading && !isLocked && codeExpiry > 0}
+                  textAlign="center"
+                  fontSize={18}
+                  letterSpacing={4}
+                />
+              </View>
+
+              {isLocked && (
+                <View style={styles.lockoutContainer}>
+                  <Text style={styles.lockoutText}>
+                    🔒 Account locked for {Math.ceil(lockoutTime / 60)} minutes
+                  </Text>
+                  <Text style={styles.lockoutSubtext}>
+                    Too many failed attempts. Please wait before trying again.
+                  </Text>
+                </View>
               )}
-            </TouchableOpacity>
-          </View>
 
-          {requiresTwoFactor && (
-            <View style={styles.inputContainer}>
-              <Shield size={20} color={Colors.textLight} style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="2FA Code (e.g., 123456)"
-                value={twoFactorCode}
-                onChangeText={setTwoFactorCode}
-                keyboardType="number-pad"
-                maxLength={6}
-                editable={!isLoading}
-              />
-            </View>
+              {twoFactorAttempts > 0 && !isLocked && (
+                <View style={styles.attemptsContainer}>
+                  <Text style={styles.attemptsText}>
+                    ⚠️ {3 - twoFactorAttempts} attempts remaining
+                  </Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.loginButton, 
+                  (isLoading || isLocked || codeExpiry <= 0) && styles.loginButtonDisabled
+                ]}
+                onPress={handleTwoFactorLogin}
+                disabled={isLoading || isLocked || codeExpiry <= 0}
+              >
+                <Text style={styles.loginButtonText}>
+                  {isLoading ? 'Verifying...' : 'Verify & Login'}
+                </Text>
+              </TouchableOpacity>
+
+              <View style={styles.twoFactorActions}>
+                <TouchableOpacity
+                  style={[styles.secondaryButton, isResending && styles.secondaryButtonDisabled]}
+                  onPress={handleResendCode}
+                  disabled={isResending || isLocked}
+                >
+                  <RefreshCw size={16} color={isResending ? Colors.textLight : Colors.primary} />
+                  <Text style={[styles.secondaryButtonText, isResending && styles.secondaryButtonTextDisabled]}>
+                    {isResending ? 'Sending...' : 'Resend Code'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.backButton}
+                  onPress={handleBackToLogin}
+                  disabled={isLoading}
+                >
+                  <Text style={styles.backButtonText}>← Back to Login</Text>
+                </TouchableOpacity>
+              </View>
+            </>
           )}
-
-          <TouchableOpacity
-            style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
-            onPress={handleLogin}
-            disabled={isLoading}
-          >
-            <Text style={styles.loginButtonText}>
-              {isLoading ? 'Authenticating...' : 'Secure Login'}
-            </Text>
-          </TouchableOpacity>
 
           <View style={styles.securityNotice}>
             <Text style={styles.securityText}>
@@ -235,8 +442,113 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  twoFactorHeader: {
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  twoFactorTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: Colors.text,
+    marginBottom: 8,
+  },
+  twoFactorSubtitle: {
+    fontSize: 14,
+    color: Colors.textLight,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  timerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.warning + '20',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+  },
+  timerText: {
+    fontSize: 12,
+    color: Colors.warning,
+    marginLeft: 6,
+    fontWeight: '500',
+  },
+  codeInput: {
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    fontWeight: '600',
+  },
+  inputDisabled: {
+    backgroundColor: Colors.background,
+    opacity: 0.6,
+  },
+  lockoutContainer: {
+    backgroundColor: Colors.error + '10',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: Colors.error,
+  },
+  lockoutText: {
+    fontSize: 14,
+    color: Colors.error,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  lockoutSubtext: {
+    fontSize: 12,
+    color: Colors.error,
+    textAlign: 'center',
+  },
+  attemptsContainer: {
+    backgroundColor: Colors.warning + '10',
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 16,
+  },
+  attemptsText: {
+    fontSize: 12,
+    color: Colors.warning,
+    textAlign: 'center',
+    fontWeight: '500',
+  },
+  twoFactorActions: {
+    marginTop: 16,
+    gap: 12,
+  },
+  secondaryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.white,
+    borderRadius: 8,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    gap: 8,
+  },
+  secondaryButtonDisabled: {
+    borderColor: Colors.textLight,
+    backgroundColor: Colors.background,
+  },
+  secondaryButtonText: {
+    color: Colors.primary,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  secondaryButtonTextDisabled: {
+    color: Colors.textLight,
+  },
+  backButton: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  backButtonText: {
+    color: Colors.textLight,
+    fontSize: 14,
+  },
   securityNotice: {
-    backgroundColor: Colors.warningLight,
+    backgroundColor: Colors.warning + '20',
     borderRadius: 8,
     padding: 12,
     marginTop: 20,
@@ -249,7 +561,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   testCredentials: {
-    backgroundColor: Colors.infoLight,
+    backgroundColor: Colors.info + '20',
     borderRadius: 8,
     padding: 16,
     marginTop: 20,
