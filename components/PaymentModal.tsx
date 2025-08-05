@@ -25,7 +25,7 @@ interface PaymentModalProps {
   amount?: number;
   description?: string;
   metadata?: Payment['metadata'];
-  onSuccess?: () => void;
+  onSuccess?: (transactionId?: string) => void;
 }
 
 export function PaymentModal({
@@ -157,12 +157,12 @@ export function PaymentModal({
       paymentIntent.amount = donationAmount;
     }
 
-    const success = await processPayment(paymentIntent, user.id, 'card_mock');
+    const transactionId = await processPayment(paymentIntent, user.id, 'card_mock');
     
-    if (success) {
+    if (transactionId) {
       setStep('success');
       setTimeout(() => {
-        onSuccess?.();
+        onSuccess?.(transactionId);
         onClose();
         resetForm();
       }, 2000);

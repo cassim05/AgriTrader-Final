@@ -165,7 +165,7 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
     paymentIntent: PaymentIntent,
     userId: string,
     paymentMethodId?: string
-  ): Promise<boolean> => {
+  ): Promise<string | null> => {
     try {
       setIsLoading(true);
 
@@ -178,7 +178,7 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
 
       if (!isSuccess) {
         Alert.alert('Payment Failed', 'Your payment could not be processed. Please try again.');
-        return false;
+        return null;
       }
 
       const payment: Payment = {
@@ -203,11 +203,11 @@ export const [PaymentContext, usePayment] = createContextHook(() => {
       await processPaymentSuccess(payment);
       await savePaymentData();
 
-      return true;
+      return payment.id;
     } catch (error) {
       console.error('Payment processing error:', error);
       Alert.alert('Error', 'Failed to process payment. Please try again.');
-      return false;
+      return null;
     } finally {
       setIsLoading(false);
     }
