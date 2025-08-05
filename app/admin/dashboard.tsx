@@ -15,24 +15,28 @@ import {
   ChevronRight, 
   Eye, 
   Trash2,
-  Shield
+  Shield,
+  Building2,
+  Settings
 } from 'lucide-react-native';
 import { useAuth } from '@/hooks/auth-store';
 import { useListings } from '@/hooks/listings-store';
 import { Colors } from '@/constants/colors';
 import { mockUsers } from '@/mocks/users';
 import { AdminEscrowDashboard } from '@/components/AdminEscrowDashboard';
+import { AdminBankAccountManager } from '@/components/AdminBankAccountManager';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
   const { listings, deleteListing } = useListings();
   
-  const [activeTab, setActiveTab] = useState<'listings' | 'users' | 'flagged' | 'escrow'>('listings');
+  const [activeTab, setActiveTab] = useState<'listings' | 'users' | 'flagged' | 'escrow' | 'settings'>('listings');
+  const [showBankManager, setShowBankManager] = useState<boolean>(false);
   
   useEffect(() => {
-    // Check if user is admin
-    if (!isAuthenticated || user?.role !== 'admin') {
+    // Check if user is admin or superadmin
+    if (!isAuthenticated || (user?.role !== 'admin' && user?.role !== 'superadmin' && user?.role !== 'moderator')) {
       Alert.alert(
         'Access Denied',
         'You do not have permission to access the admin dashboard',
@@ -142,6 +146,65 @@ export default function AdminDashboardScreen() {
     );
   };
 
+  const renderSettings = () => {
+    return (
+      <View style={styles.tabContent}>
+        <Text style={styles.tabTitle}>System Settings</Text>
+        
+        {user?.role === 'superadmin' && (
+          <View style={styles.settingsSection}>
+            <Text style={styles.sectionTitle}>Financial Management</Text>
+            
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => setShowBankManager(true)}
+            >
+              <View style={styles.settingItemContent}>
+                <Building2 size={20} color={Colors.primary} />
+                <View style={styles.settingItemText}>
+                  <Text style={styles.settingItemTitle}>Bank Account Management</Text>
+                  <Text style={styles.settingItemSubtitle}>
+                    Manage commission payout accounts
+                  </Text>
+                </View>
+              </View>
+              <ChevronRight size={20} color={Colors.textLight} />
+            </TouchableOpacity>
+          </View>
+        )}
+        
+        <View style={styles.settingsSection}>
+          <Text style={styles.sectionTitle}>Security</Text>
+          
+          <View style={styles.settingItem}>
+            <View style={styles.settingItemContent}>
+              <Shield size={20} color={Colors.success} />
+              <View style={styles.settingItemText}>
+                <Text style={styles.settingItemTitle}>Two-Factor Authentication</Text>
+                <Text style={styles.settingItemSubtitle}>
+                  Enabled for all admin accounts
+                </Text>
+              </View>
+            </View>
+          </View>
+        </View>
+        
+        <View style={styles.settingsSection}>
+          <Text style={styles.sectionTitle}>User Role</Text>
+          
+          <View style={styles.roleCard}>
+            <Text style={styles.roleTitle}>Current Role: {user?.role?.toUpperCase()}</Text>
+            <Text style={styles.roleDescription}>
+              {user?.role === 'superadmin' && 'Full system access with all permissions'}
+              {user?.role === 'admin' && 'Standard admin access with most permissions'}
+              {user?.role === 'moderator' && 'Limited access for content moderation'}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
   const getStatusStyle = (status: string) => {
     switch (status) {
       case 'active':
@@ -155,7 +218,7 @@ export default function AdminDashboardScreen() {
     }
   };
 
-  if (!isAuthenticated || user?.role !== 'admin') {
+  if (!isAuthenticated || (user?.role !== 'admin' && user?.role !== 'superadmin' && user?.role !== 'moderator')) {
     return (
       <View style={styles.centered}>
         <Text>Checking permissions...</Text>
@@ -237,6 +300,24 @@ export default function AdminDashboardScreen() {
             Escrow
           </Text>
         </TouchableOpacity>
+        
+        <TouchableOpacity 
+          style={[styles.tab, activeTab === 'settings' && styles.activeTab]} 
+          onPress={() => setActiveTab('settings')}
+        >
+          <Settings 
+            size={20} 
+            color={activeTab === 'settings' ? Colors.primary : Colors.textLight} 
+          />
+          <Text 
+            style={[
+              styles.tabText, 
+              activeTab === 'settings' && styles.activeTabText
+            ]}
+          >
+            Settings
+          </Text>
+        </TouchableOpacity>
       </View>
       
       {activeTab === 'escrow' ? (
@@ -246,8 +327,14 @@ export default function AdminDashboardScreen() {
           {activeTab === 'listings' && renderListings()}
           {activeTab === 'users' && renderUsers()}
           {activeTab === 'flagged' && renderFlagged()}
+          {activeTab === 'settings' && renderSettings()}
         </ScrollView>
       )}
+      
+      <AdminBankAccountManager
+        visible={showBankManager}
+        onClose={() => setShowBankManager(false)}
+      />
     </View>
   );
 }
@@ -372,5 +459,65 @@ const styles = StyleSheet.create({
   emptyStateText: {
     fontSize: 16,
     color: Colors.textLight,
+  },
+  settingsSection: {
+    marginBottom: 24,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.text,
+    marginBottom: 12,
+  },
+  settingItem: {
+    backgroundColor: Colors.white,
+    borderRadius: 8,
+    padding: 16,
+    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: Colors.black,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  settingItemContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  settingItemText: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  settingItemTitle: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: Colors.text,
+    marginBottom: 2,
+  },
+  settingItemSubtitle: {
+    fontSize: 14,
+    color: Colors.textLight,
+  },
+  roleCard: {
+    backgroundColor: Colors.primaryLight,
+    borderRadius: 8,
+    padding: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: Colors.primary,
+  },
+  roleTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.primary,
+    marginBottom: 4,
+  },
+  roleDescription: {
+    fontSize: 14,
+    color: Colors.text,
+    lineHeight: 20,
   },
 });

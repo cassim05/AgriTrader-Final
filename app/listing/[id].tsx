@@ -28,6 +28,8 @@ import { Button } from '@/components/Button';
 import { MakeOfferModal } from '@/components/MakeOfferModal';
 import { OffersModal } from '@/components/OffersModal';
 import { PaymentModal } from '@/components/PaymentModal';
+import { EscrowConfirmationModal } from '@/components/EscrowConfirmationModal';
+import { usePayment } from '@/hooks/payment-store';
 
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -42,12 +44,16 @@ export default function ListingDetailScreen() {
     getOffersForListing, 
     hasUserMadeOffer 
   } = useOffers();
+  const { getEscrowTransactionByTransactionId } = usePayment();
   
   const [listing, setListing] = useState(listings.find(l => l.id === id));
   const [showContact, setShowContact] = useState(false);
   const [message, setMessage] = useState('');
   const [showMakeOffer, setShowMakeOffer] = useState(false);
   const [showOffers, setShowOffers] = useState(false);
+  const [showEscrowConfirmation, setShowEscrowConfirmation] = useState(false);
+  const [selectedEscrowTransaction, setSelectedEscrowTransaction] = useState<any>(null);
+  const [userType, setUserType] = useState<'buyer' | 'seller'>('buyer');
   const [showPayment, setShowPayment] = useState(false);
   
   useEffect(() => {
@@ -491,10 +497,26 @@ export default function ListingDetailScreen() {
           isOffer: false
         }}
         onSuccess={(transactionId: string) => {
+          // Find the escrow transaction and show confirmation modal
+          const escrowTransaction = getEscrowTransactionByTransactionId(transactionId);
+          if (escrowTransaction) {
+            setSelectedEscrowTransaction(escrowTransaction);
+            setUserType(user?.id === listing.sellerId ? 'seller' : 'buyer');
+          }
+          
           Alert.alert(
             'Payment Secured!',
             'Your payment has been secured in escrow. Both you and the seller will receive instructions to complete the transaction.',
             [
+              {
+                text: 'View Escrow Details',
+                onPress: () => {
+                  setShowPayment(false);
+                  if (escrowTransaction) {
+                    setShowEscrowConfirmation(true);
+                  }
+                }
+              },
               {
                 text: 'View Messages',
                 onPress: () => {
@@ -510,6 +532,15 @@ export default function ListingDetailScreen() {
           );
         }}
       />
+      
+      {selectedEscrowTransaction && (
+        <EscrowConfirmationModal
+          visible={showEscrowConfirmation}
+          onClose={() => setShowEscrowConfirmation(false)}
+          escrowTransaction={selectedEscrowTransaction}
+          userType={userType}
+        />
+      )}
     </ScrollView>
   );
 }

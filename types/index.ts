@@ -252,6 +252,7 @@ export interface Transaction {
     offerId?: string;
     escrowTransactionId?: string;
     refundReason?: string;
+    transactionId?: string;
   };
   createdAt: string;
   updatedAt: string;
@@ -450,6 +451,33 @@ export interface AdminRole {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CompanyBankAccount {
+  id: string;
+  accountName: string;
+  accountNumber: string;
+  bankName: string;
+  routingNumber?: string;
+  swiftCode?: string;
+  currency: string;
+  isActive: boolean;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastModifiedBy: string;
+}
+
+export interface EscrowConfirmation {
+  id: string;
+  escrowId: string;
+  userId: string;
+  userType: 'buyer' | 'seller';
+  confirmed: boolean;
+  confirmedAt?: string;
+  notes?: string;
+  ipAddress?: string;
+  deviceInfo?: string;
 }
 
 export interface AdminPermission {

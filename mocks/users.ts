@@ -62,6 +62,27 @@ export const mockUsers: User[] = [
     phone: '(800) 555-0000',
     location: 'Chicago, IL',
     role: 'admin',
+    twoFactorEnabled: true,
+    createdAt: '2025-01-01T00:00:00Z'
+  },
+  {
+    id: '8',
+    email: 'superadmin@agritrader.com',
+    name: 'Super Administrator',
+    phone: '(800) 555-0001',
+    location: 'San Francisco, CA',
+    role: 'superadmin',
+    twoFactorEnabled: true,
+    createdAt: '2025-01-01T00:00:00Z'
+  },
+  {
+    id: '9',
+    email: 'moderator@agritrader.com',
+    name: 'Content Moderator',
+    phone: '(800) 555-0002',
+    location: 'Austin, TX',
+    role: 'moderator',
+    twoFactorEnabled: true,
     createdAt: '2025-01-01T00:00:00Z'
   }
 ];
