@@ -496,9 +496,9 @@ export default function ListingDetailScreen() {
           buyerId: user?.id,
           isOffer: false
         }}
-        onSuccess={(transactionId: string) => {
+        onSuccess={(transactionId?: string) => {
           // Find the escrow transaction and show confirmation modal
-          const escrowTransaction = getEscrowTransactionByTransactionId(transactionId);
+          const escrowTransaction = transactionId ? getEscrowTransactionByTransactionId(transactionId) : null;
           if (escrowTransaction) {
             setSelectedEscrowTransaction(escrowTransaction);
             setUserType(user?.id === listing.sellerId ? 'seller' : 'buyer');
