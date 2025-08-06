@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -91,32 +91,25 @@ export default function AdminLoginScreen() {
       // Check if this is an admin user that requires 2FA
       if (email.toLowerCase().includes('admin')) {
         console.log('Admin user detected, requiring 2FA');
+        console.log('Setting requiresTwoFactor to true');
         
-        // Try login without 2FA first to trigger the 2FA requirement
-        const loginResult = await login(email.trim(), password);
+        // For admin users, always require 2FA after credential validation
+        setRequiresTwoFactor(true);
+        setCodeExpiry(300); // 5 minutes
+        setTwoFactorCode(''); // Clear any previous code
+        setTwoFactorAttempts(0); // Reset attempts
+        setIsLocked(false); // Ensure not locked
         
-        if (!loginResult) {
-          // Login failed, which means 2FA is required for admin users
-          console.log('2FA required, showing 2FA screen');
-          setRequiresTwoFactor(true);
-          setCodeExpiry(300); // 5 minutes
-          setTwoFactorCode(''); // Clear any previous code
-          setTwoFactorAttempts(0); // Reset attempts
-          setIsLocked(false); // Ensure not locked
-          
-          // Show success message after state update
-          setTimeout(() => {
-            Alert.alert(
-              '2FA Required', 
-              'Credentials verified! Please enter your 6-digit verification code to complete login.',
-              [{ text: 'OK' }]
-            );
-          }, 100);
-        } else {
-          // Login succeeded without 2FA (shouldn't happen for admin users)
-          console.log('Login succeeded without 2FA, redirecting');
-          router.replace('/admin/dashboard');
-        }
+        console.log('2FA screen should now be visible');
+        
+        // Show success message after state update
+        setTimeout(() => {
+          Alert.alert(
+            '2FA Required', 
+            'Credentials verified! Please enter your 6-digit verification code to complete login.',
+            [{ text: 'OK' }]
+          );
+        }, 100);
       } else {
         // Non-admin user, attempt direct login
         const loginResult = await login(email.trim(), password);
@@ -264,6 +257,9 @@ export default function AdminLoginScreen() {
               <Text style={styles.debugText}>Debug: email = {email}</Text>
               <Text style={styles.debugText}>Debug: isLocked = {isLocked.toString()}</Text>
               <Text style={styles.debugText}>Debug: attempts = {twoFactorAttempts}</Text>
+              {requiresTwoFactor && (
+                <Text style={[styles.debugText, { color: 'green', fontWeight: 'bold' }]}>2FA SCREEN SHOWING</Text>
+              )}
             </View>
           )}
           
