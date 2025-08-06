@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -160,27 +160,26 @@ export default function AdminLoginScreen() {
 
     try {
       console.log('Attempting 2FA login with code:', twoFactorCode.trim());
+      console.log('Email:', email.trim());
+      console.log('Password length:', password.length);
       
-      // Check hardcoded 2FA code first
-      if (twoFactorCode.trim() === '123456') {
-        console.log('2FA code is correct, attempting full login');
-        const success = await login(email.trim(), password, twoFactorCode.trim());
+      // Attempt full login with 2FA code
+      const success = await login(email.trim(), password, twoFactorCode.trim());
+      
+      if (success) {
+        console.log('Login successful, redirecting to dashboard');
+        // Reset all state and redirect
+        setTwoFactorAttempts(0);
+        setIsLocked(false);
+        setLockoutTime(0);
+        setCodeExpiry(0);
+        setRequiresTwoFactor(false);
         
-        if (success) {
-          console.log('Login successful, redirecting to dashboard');
-          // Reset attempts and redirect
-          setTwoFactorAttempts(0);
-          setIsLocked(false);
-          setLockoutTime(0);
-          Alert.alert('Success', 'Login successful! Redirecting to admin dashboard...', [
-            { text: 'OK', onPress: () => router.replace('/admin/dashboard') }
-          ]);
-        } else {
-          console.log('Login failed despite correct 2FA code');
-          Alert.alert('Error', 'Login failed. Please try again.');
-        }
+        // Direct redirect without alert to avoid delays
+        router.replace('/admin/dashboard');
       } else {
-        console.log('Invalid 2FA code provided:', twoFactorCode.trim());
+        console.log('Login failed - checking if it\'s a 2FA code issue');
+        
         // Handle failed 2FA attempt
         const newAttempts = twoFactorAttempts + 1;
         setTwoFactorAttempts(newAttempts);
