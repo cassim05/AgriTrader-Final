@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: NodeJS.Timer | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: NodeJS.Timer | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
