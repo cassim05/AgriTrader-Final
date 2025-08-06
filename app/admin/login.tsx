@@ -43,7 +43,7 @@ export default function AdminLoginScreen() {
           }
           return prev - 1;
         });
-      }, 1000);
+      }, 1000) as ReturnType<typeof setInterval>;
     }
     return () => {
       if (interval) clearInterval(interval);
@@ -62,7 +62,7 @@ export default function AdminLoginScreen() {
           }
           return prev - 1;
         });
-      }, 1000);
+      }, 1000) as ReturnType<typeof setInterval>;
     }
     return () => {
       if (interval) clearInterval(interval);
@@ -76,25 +76,30 @@ export default function AdminLoginScreen() {
     }
 
     try {
-      // Attempt login without 2FA first to validate credentials
-      const loginResult = await login(email.trim(), password);
+      console.log('Attempting initial login for:', email.trim());
       
-      if (loginResult === false) {
-        // Check if this is a 2FA requirement or credential failure
-        const isValidCredentials = await validateCredentials(email.trim(), password);
-        
-        if (isValidCredentials && (email.includes('admin') || email.includes('superadmin'))) {
-          // Credentials are valid but 2FA is required
-          setRequiresTwoFactor(true);
-          setCodeExpiry(300); // 5 minutes
-          Alert.alert('2FA Required', 'Please enter your 6-digit verification code to complete login.');
+      // First validate credentials
+      const isValidCredentials = await validateCredentials(email.trim(), password);
+      
+      if (!isValidCredentials) {
+        Alert.alert('Error', 'Invalid email or password');
+        return;
+      }
+      
+      // Check if this is an admin user that requires 2FA
+      if (email.toLowerCase().includes('admin')) {
+        console.log('Admin user detected, requiring 2FA');
+        setRequiresTwoFactor(true);
+        setCodeExpiry(300); // 5 minutes
+        Alert.alert('2FA Required', 'Please enter your 6-digit verification code to complete login.');
+      } else {
+        // Non-admin user, attempt direct login
+        const loginResult = await login(email.trim(), password);
+        if (loginResult) {
+          router.replace('/admin/dashboard');
         } else {
-          // Invalid credentials
-          Alert.alert('Error', 'Invalid email or password');
+          Alert.alert('Error', 'Login failed. Please try again.');
         }
-      } else if (loginResult === true) {
-        // Login successful without 2FA (shouldn't happen for admin users)
-        router.replace('/admin/dashboard');
       }
     } catch (error) {
       console.error('Login error:', error);
@@ -136,17 +141,28 @@ export default function AdminLoginScreen() {
     }
 
     try {
-      const success = await login(email.trim(), password, twoFactorCode.trim());
+      console.log('Attempting 2FA login with code:', twoFactorCode.trim());
       
-      if (success) {
-        // Reset attempts and redirect
-        setTwoFactorAttempts(0);
-        setIsLocked(false);
-        setLockoutTime(0);
-        Alert.alert('Success', 'Login successful! Redirecting to admin dashboard...', [
-          { text: 'OK', onPress: () => router.replace('/admin/dashboard') }
-        ]);
+      // Check hardcoded 2FA code first
+      if (twoFactorCode.trim() === '123456') {
+        console.log('2FA code is correct, attempting full login');
+        const success = await login(email.trim(), password, twoFactorCode.trim());
+        
+        if (success) {
+          console.log('Login successful, redirecting to dashboard');
+          // Reset attempts and redirect
+          setTwoFactorAttempts(0);
+          setIsLocked(false);
+          setLockoutTime(0);
+          Alert.alert('Success', 'Login successful! Redirecting to admin dashboard...', [
+            { text: 'OK', onPress: () => router.replace('/admin/dashboard') }
+          ]);
+        } else {
+          console.log('Login failed despite correct 2FA code');
+          Alert.alert('Error', 'Login failed. Please try again.');
+        }
       } else {
+        console.log('Invalid 2FA code provided:', twoFactorCode.trim());
         // Handle failed 2FA attempt
         const newAttempts = twoFactorAttempts + 1;
         setTwoFactorAttempts(newAttempts);
@@ -293,6 +309,7 @@ export default function AdminLoginScreen() {
                   maxLength={6}
                   editable={!isLoading && !isLocked && codeExpiry > 0}
                   textAlign="center"
+                  autoFocus={true}
                 />
               </View>
 
@@ -488,6 +505,7 @@ const styles = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     fontWeight: '600' as const,
     letterSpacing: 4,
+    textAlign: 'center',
   },
   inputDisabled: {
     backgroundColor: Colors.background,
