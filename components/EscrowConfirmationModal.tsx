@@ -495,7 +495,7 @@ const styles = StyleSheet.create({
   urgentNotice: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: Colors.warningLight,
+    backgroundColor: Colors.warning + '20',
     borderRadius: 8,
     padding: 12,
     marginTop: 12,
@@ -507,7 +507,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   alreadyConfirmedCard: {
-    backgroundColor: Colors.successLight,
+    backgroundColor: Colors.success + '20',
     borderRadius: 12,
     padding: 20,
     alignItems: 'center',

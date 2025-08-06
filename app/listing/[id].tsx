@@ -495,7 +495,7 @@ export default function ListingDetailScreen() {
           buyerId: user?.id,
           isOffer: false
         }}
-        onSuccess={(transactionId) => {
+        onSuccess={(transactionId?: string) => {
           if (!transactionId) return;
           
           // Find the escrow transaction and show confirmation modal

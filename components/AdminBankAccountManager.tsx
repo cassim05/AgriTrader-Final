@@ -487,7 +487,7 @@ export function AdminBankAccountManager({
                 <Switch
                   value={formData.isDefault}
                   onValueChange={(value) => setFormData(prev => ({ ...prev, isDefault: value }))}
-                  trackColor={{ false: Colors.divider, true: Colors.successLight }}
+                  trackColor={{ false: Colors.divider, true: Colors.success + '20' }}
                   thumbColor={formData.isDefault ? Colors.success : Colors.textLight}
                 />
               </View>
@@ -551,7 +551,7 @@ const styles = StyleSheet.create({
   securityNotice: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.warningLight,
+    backgroundColor: Colors.warning + '20',
     borderRadius: 8,
     padding: 12,
     marginBottom: 16,
@@ -627,7 +627,7 @@ const styles = StyleSheet.create({
   defaultBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.successLight,
+    backgroundColor: Colors.success + '20',
     borderRadius: 12,
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -664,7 +664,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   setDefaultButton: {
-    backgroundColor: Colors.successLight,
+    backgroundColor: Colors.success + '20',
     borderRadius: 8,
     paddingVertical: 8,
     alignItems: 'center',
