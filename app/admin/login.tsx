@@ -355,7 +355,7 @@ export default function AdminLoginScreen() {
               {isLocked && (
                 <View style={styles.lockoutContainer}>
                   <Text style={styles.lockoutText}>
-                    🔒 Account locked for {Math.ceil(lockoutTime / 60)} minutes
+                    Account locked for {Math.ceil(lockoutTime / 60)} minutes
                   </Text>
                   <Text style={styles.lockoutSubtext}>
                     Too many failed attempts. Please wait before trying again.
@@ -366,7 +366,7 @@ export default function AdminLoginScreen() {
               {twoFactorAttempts > 0 && !isLocked && (
                 <View style={styles.attemptsContainer}>
                   <Text style={styles.attemptsText}>
-                    ⚠️ {3 - twoFactorAttempts} attempts remaining
+                    {3 - twoFactorAttempts} attempts remaining
                   </Text>
                 </View>
               )}
@@ -409,7 +409,7 @@ export default function AdminLoginScreen() {
 
           <View style={styles.securityNotice}>
             <Text style={styles.securityText}>
-              🔒 This is a secure admin portal. All login attempts are logged and monitored.
+              This is a secure admin portal. All login attempts are logged and monitored.
             </Text>
           </View>
 
