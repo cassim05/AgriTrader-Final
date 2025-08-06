@@ -97,12 +97,15 @@ export const [AuthContext, useAuth] = createContextHook(() => {
   const login = async (email: string, password: string, twoFactorCode?: string): Promise<boolean | 'requires_2fa'> => {
     try {
       setIsLoading(true);
+      console.log('🔐 AUTH STORE: Starting login process for:', email);
+      console.log('🔐 AUTH STORE: 2FA code provided:', !!twoFactorCode);
       
       // Check if user is locked out (general lockout)
       const userAttempts = loginAttempts[email.toLowerCase()];
       if (userAttempts?.lockedUntil) {
         const lockoutEnd = new Date(userAttempts.lockedUntil);
         if (lockoutEnd > new Date()) {
+          console.log('🔐 AUTH STORE: User is locked out until:', lockoutEnd);
           await logAuditEvent('login_attempt_blocked', 'unknown', 'unknown', {
             email,
             reason: 'account_locked',
@@ -119,6 +122,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       if (userAttempts?.twoFactorLockedUntil && twoFactorCode) {
         const twoFactorLockoutEnd = new Date(userAttempts.twoFactorLockedUntil);
         if (twoFactorLockoutEnd > new Date()) {
+          console.log('🔐 AUTH STORE: 2FA is locked out until:', twoFactorLockoutEnd);
           await logAuditEvent('2fa_attempt_blocked', 'unknown', 'unknown', {
             email,
             reason: '2fa_locked',
@@ -136,8 +140,10 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       
       // Find user
       const foundUser = mockUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
+      console.log('🔐 AUTH STORE: Found user:', foundUser ? foundUser.email : 'NOT FOUND');
       
       if (!foundUser) {
+        console.log('🔐 AUTH STORE: User not found');
         await recordFailedLogin(email, 'invalid_credentials');
         Alert.alert('Error', 'Invalid email or password');
         return false;
@@ -153,7 +159,10 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         cred.email.toLowerCase() === email.toLowerCase() && cred.password === password
       );
       
+      console.log('🔐 AUTH STORE: Password valid:', isValidPassword);
+      
       if (!isValidPassword) {
+        console.log('🔐 AUTH STORE: Invalid password');
         await recordFailedLogin(email, 'invalid_credentials');
         Alert.alert('Error', 'Invalid email or password');
         return false;
@@ -163,6 +172,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       if (foundUser.isSuspended && foundUser.suspendedUntil) {
         const suspendedUntil = new Date(foundUser.suspendedUntil);
         if (suspendedUntil > new Date()) {
+          console.log('🔐 AUTH STORE: User is suspended until:', suspendedUntil);
           await logAuditEvent('login_attempt_suspended', foundUser.id, foundUser.role, {
             email: foundUser.email,
             suspendedUntil: suspendedUntil.toISOString(),
@@ -174,9 +184,14 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         }
       }
       
+      console.log('🔐 AUTH STORE: User role:', foundUser.role);
+      console.log('🔐 AUTH STORE: 2FA required:', securitySettings.twoFactorRequired);
+      console.log('🔐 AUTH STORE: Is admin/superadmin:', foundUser.role === 'admin' || foundUser.role === 'superadmin');
+      
       // Check 2FA for admin users
       if ((foundUser.role === 'admin' || foundUser.role === 'superadmin') && securitySettings.twoFactorRequired) {
         if (!twoFactorCode) {
+          console.log('🔐 AUTH STORE: 2FA required, no code provided - returning requires_2fa');
           // Log 2FA requirement
           await logAuditEvent('2fa_required', foundUser.id, foundUser.role, {
             email: foundUser.email,
@@ -186,8 +201,11 @@ export const [AuthContext, useAuth] = createContextHook(() => {
           return 'requires_2fa'; // Return special value to indicate 2FA is required
         }
         
+        console.log('🔐 AUTH STORE: Verifying 2FA code:', twoFactorCode);
+        
         // Verify 2FA code
         if (twoFactorCode !== '123456') { // Mock 2FA code
+          console.log('🔐 AUTH STORE: Invalid 2FA code');
           await recordFailed2FA(email);
           await logAuditEvent('2fa_failed', foundUser.id, foundUser.role, {
             email: foundUser.email,
@@ -198,6 +216,8 @@ export const [AuthContext, useAuth] = createContextHook(() => {
           return false;
         }
         
+        console.log('🔐 AUTH STORE: 2FA code valid');
+        
         // Log successful 2FA
         await logAuditEvent('2fa_success', foundUser.id, foundUser.role, {
           email: foundUser.email,
@@ -205,6 +225,8 @@ export const [AuthContext, useAuth] = createContextHook(() => {
           timestamp: new Date().toISOString()
         });
       }
+      
+      console.log('🔐 AUTH STORE: Login successful, setting user state');
       
       // Clear failed login attempts
       const updatedAttempts = { ...loginAttempts };
@@ -216,6 +238,9 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         ...foundUser,
         lastLogin: new Date().toISOString()
       };
+      
+      console.log('🔐 AUTH STORE: Setting user:', updatedUser.email, 'Role:', updatedUser.role);
+      console.log('🔐 AUTH STORE: Setting isAuthenticated to true');
       
       setUser(updatedUser);
       setIsAuthenticated(true);
@@ -230,9 +255,10 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         twoFactorUsed: !!(twoFactorCode && (foundUser.role === 'admin' || foundUser.role === 'superadmin'))
       });
       
+      console.log('🔐 AUTH STORE: Login process complete, returning true');
       return true;
     } catch (error) {
-      console.error('Login error:', error);
+      console.error('🔐 AUTH STORE: Login error:', error);
       await logAuditEvent('login_error', 'unknown', 'unknown', {
         email,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -242,6 +268,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       Alert.alert('Error', 'Failed to login. Please try again.');
       return false;
     } finally {
+      console.log('🔐 AUTH STORE: Setting isLoading to false');
       setIsLoading(false);
     }
   };

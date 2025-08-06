@@ -79,6 +79,13 @@ function RootLayoutNav() {
         }} 
       />
       <Stack.Screen 
+        name="admin/login" 
+        options={{ 
+          title: "Admin Login",
+          headerShown: false,
+        }} 
+      />
+      <Stack.Screen 
         name="admin/dashboard" 
         options={{ 
           title: "Admin Dashboard",

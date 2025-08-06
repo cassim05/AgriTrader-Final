@@ -33,7 +33,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -52,7 +52,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -77,14 +77,14 @@ export default function AdminLoginScreen() {
     }
 
     try {
-      console.log('Attempting initial login for:', email.trim());
+      console.log('🔑 ADMIN LOGIN: Attempting initial login for:', email.trim());
       
       // Try login to check if 2FA is required
       const loginResult = await login(email.trim(), password);
-      console.log('Login result:', loginResult);
+      console.log('🔑 ADMIN LOGIN: Login result:', loginResult);
       
       if (loginResult === 'requires_2fa') {
-        console.log('2FA required, showing 2FA screen');
+        console.log('🔑 ADMIN LOGIN: 2FA required, showing 2FA screen');
         
         // Reset all 2FA related state
         setTwoFactorCode('');
@@ -97,21 +97,35 @@ export default function AdminLoginScreen() {
         setLoginStep('2fa');
         setRequiresTwoFactor(true);
         
+        console.log('🔑 ADMIN LOGIN: State updated - loginStep:', '2fa', 'requiresTwoFactor:', true);
+        
         Alert.alert(
           '2FA Required', 
           'Credentials verified! Please enter your 6-digit verification code to complete login.',
           [{ text: 'OK' }]
         );
       } else if (loginResult === true) {
-        console.log('Login successful without 2FA, redirecting to dashboard');
+        console.log('🔑 ADMIN LOGIN: Login successful without 2FA, preparing to redirect to dashboard');
+        
         // Clear any 2FA state
         setRequiresTwoFactor(false);
         setTwoFactorCode('');
         setCodeExpiry(0);
         setLoginStep('credentials');
-        router.replace('/admin/dashboard');
+        
+        // Clear form data
+        setEmail('');
+        setPassword('');
+        
+        console.log('🔑 ADMIN LOGIN: About to navigate to /admin/dashboard');
+        
+        // Use setTimeout to ensure state updates are processed
+        setTimeout(() => {
+          console.log('🔑 ADMIN LOGIN: Executing router.replace("/admin/dashboard")');
+          router.replace('/admin/dashboard');
+        }, 100);
       } else {
-        console.log('Login failed with result:', loginResult);
+        console.log('🔑 ADMIN LOGIN: Login failed with result:', loginResult);
         // Reset 2FA state on failed login
         setRequiresTwoFactor(false);
         setTwoFactorCode('');
@@ -120,7 +134,7 @@ export default function AdminLoginScreen() {
         // Error message is already shown by the auth store
       }
     } catch (error) {
-      console.error('Login error:', error);
+      console.error('🔑 ADMIN LOGIN: Login error:', error);
       // Reset 2FA state on error
       setRequiresTwoFactor(false);
       setTwoFactorCode('');
@@ -162,7 +176,7 @@ export default function AdminLoginScreen() {
       console.log('2FA login result:', loginResult);
       
       if (loginResult === true) {
-        console.log('2FA login successful, redirecting to dashboard');
+        console.log('🔑 ADMIN LOGIN: 2FA login successful, preparing to redirect to dashboard');
         
         // Reset all state
         setTwoFactorAttempts(0);
@@ -177,8 +191,13 @@ export default function AdminLoginScreen() {
         setEmail('');
         setPassword('');
         
-        // Redirect to dashboard
-        router.replace('/admin/dashboard');
+        console.log('🔑 ADMIN LOGIN: About to navigate to /admin/dashboard after 2FA');
+        
+        // Use setTimeout to ensure state updates are processed
+        setTimeout(() => {
+          console.log('🔑 ADMIN LOGIN: Executing router.replace("/admin/dashboard") after 2FA');
+          router.replace('/admin/dashboard');
+        }, 100);
       } else {
         console.log('2FA login failed - invalid code');
         
