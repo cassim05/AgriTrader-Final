@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -43,7 +43,7 @@ export default function AdminLoginScreen() {
           }
           return prev - 1;
         });
-      }, 1000) as ReturnType<typeof setInterval>;
+      }, 1000);
     }
     return () => {
       if (interval) clearInterval(interval);
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -62,7 +62,7 @@ export default function AdminLoginScreen() {
           }
           return prev - 1;
         });
-      }, 1000) as ReturnType<typeof setInterval>;
+      }, 1000);
     }
     return () => {
       if (interval) clearInterval(interval);
@@ -86,12 +86,30 @@ export default function AdminLoginScreen() {
         return;
       }
       
+      console.log('Credentials validated successfully');
+      
       // Check if this is an admin user that requires 2FA
       if (email.toLowerCase().includes('admin')) {
         console.log('Admin user detected, requiring 2FA');
+        console.log('Current requiresTwoFactor state:', requiresTwoFactor);
+        
+        // Set 2FA required state
         setRequiresTwoFactor(true);
         setCodeExpiry(300); // 5 minutes
-        Alert.alert('2FA Required', 'Please enter your 6-digit verification code to complete login.');
+        setTwoFactorCode(''); // Clear any previous code
+        setTwoFactorAttempts(0); // Reset attempts
+        setIsLocked(false); // Ensure not locked
+        
+        console.log('2FA state updated - requiresTwoFactor should now be true');
+        
+        // Small delay to ensure state update, then show success message
+        setTimeout(() => {
+          Alert.alert(
+            '2FA Required', 
+            'Credentials verified! Please enter your 6-digit verification code to complete login.',
+            [{ text: 'OK' }]
+          );
+        }, 100);
       } else {
         // Non-admin user, attempt direct login
         const loginResult = await login(email.trim(), password);
@@ -231,6 +249,15 @@ export default function AdminLoginScreen() {
         </View>
 
         <View style={styles.form}>
+          {/* Debug info */}
+          {__DEV__ && (
+            <View style={{ padding: 10, backgroundColor: '#f0f0f0', marginBottom: 10, borderRadius: 5 }}>
+              <Text style={{ fontSize: 12, color: '#666' }}>Debug: requiresTwoFactor = {requiresTwoFactor.toString()}</Text>
+              <Text style={{ fontSize: 12, color: '#666' }}>Debug: codeExpiry = {codeExpiry}</Text>
+              <Text style={{ fontSize: 12, color: '#666' }}>Debug: email = {email}</Text>
+            </View>
+          )}
+          
           {!requiresTwoFactor ? (
             // Step 1: Email and Password
             <>
@@ -308,7 +335,6 @@ export default function AdminLoginScreen() {
                   keyboardType="number-pad"
                   maxLength={6}
                   editable={!isLoading && !isLocked && codeExpiry > 0}
-                  textAlign="center"
                   autoFocus={true}
                 />
               </View>
