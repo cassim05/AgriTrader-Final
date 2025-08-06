@@ -262,11 +262,12 @@ export default function AdminLoginScreen() {
               <Text style={styles.debugText}>Debug: isLocked = {isLocked.toString()}</Text>
               <Text style={styles.debugText}>Debug: attempts = {twoFactorAttempts}</Text>
               <Text style={styles.debugText}>Debug: isLoading = {isLoading.toString()}</Text>
+              <Text style={styles.debugText}>Debug: password length = {password.length}</Text>
               {requiresTwoFactor && (
-                <Text style={[styles.debugText, { color: 'green', fontWeight: 'bold' as const }]}>2FA SCREEN SHOWING</Text>
+                <Text style={[styles.debugText, { color: 'green', fontWeight: 'bold' as const }]}>✅ 2FA SCREEN SHOWING</Text>
               )}
               {!requiresTwoFactor && (
-                <Text style={[styles.debugText, { color: 'red', fontWeight: 'bold' as const }]}>LOGIN SCREEN SHOWING</Text>
+                <Text style={[styles.debugText, { color: 'red', fontWeight: 'bold' as const }]}>🔐 LOGIN SCREEN SHOWING</Text>
               )}
             </View>
           )}
@@ -396,7 +397,7 @@ export default function AdminLoginScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                <View style={styles.spacer}></View>
+                <View style={styles.spacer} />
 
                 <TouchableOpacity
                   style={styles.backButton}
