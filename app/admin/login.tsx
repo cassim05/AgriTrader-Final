@@ -396,6 +396,8 @@ export default function AdminLoginScreen() {
                   </Text>
                 </TouchableOpacity>
 
+                <View style={styles.spacer} />
+
                 <TouchableOpacity
                   style={styles.backButton}
                   onPress={handleBackToLogin}
@@ -584,7 +586,6 @@ const styles = StyleSheet.create({
   },
   twoFactorActions: {
     marginTop: 16,
-    gap: 12,
   },
   secondaryButton: {
     flexDirection: 'row',
@@ -595,7 +596,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderWidth: 1,
     borderColor: Colors.primary,
-    gap: 8,
+    marginHorizontal: 4,
   },
   secondaryButtonDisabled: {
     borderColor: Colors.textLight,
@@ -658,5 +659,8 @@ const styles = StyleSheet.create({
   debugText: {
     fontSize: 12,
     color: '#666',
+  },
+  spacer: {
+    height: 12,
   },
 });
