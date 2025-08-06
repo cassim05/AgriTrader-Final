@@ -29,10 +29,11 @@ export default function AdminLoginScreen() {
   const [lockoutTime, setLockoutTime] = useState<number>(0);
   const [codeExpiry, setCodeExpiry] = useState<number>(0);
   const [isResending, setIsResending] = useState<boolean>(false);
+  const [loginStep, setLoginStep] = useState<'credentials' | '2fa'>('credentials');
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +52,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -85,33 +86,29 @@ export default function AdminLoginScreen() {
       if (loginResult === 'requires_2fa') {
         console.log('2FA required, showing 2FA screen');
         
-        // Reset all 2FA related state first
+        // Reset all 2FA related state
         setTwoFactorCode('');
         setTwoFactorAttempts(0);
         setIsLocked(false);
         setLockoutTime(0);
+        setCodeExpiry(300); // 5 minutes
         
-        // Set up 2FA screen with a small delay to ensure state is clean
-        setTimeout(() => {
-          setRequiresTwoFactor(true);
-          setCodeExpiry(300); // 5 minutes
-          console.log('2FA screen state updated - requiresTwoFactor should now be true');
-          
-          // Show success message after state update
-          setTimeout(() => {
-            Alert.alert(
-              '2FA Required', 
-              'Credentials verified! Please enter your 6-digit verification code to complete login.',
-              [{ text: 'OK' }]
-            );
-          }, 100);
-        }, 50);
+        // Switch to 2FA step
+        setLoginStep('2fa');
+        setRequiresTwoFactor(true);
+        
+        Alert.alert(
+          '2FA Required', 
+          'Credentials verified! Please enter your 6-digit verification code to complete login.',
+          [{ text: 'OK' }]
+        );
       } else if (loginResult === true) {
         console.log('Login successful without 2FA, redirecting to dashboard');
         // Clear any 2FA state
         setRequiresTwoFactor(false);
         setTwoFactorCode('');
         setCodeExpiry(0);
+        setLoginStep('credentials');
         router.replace('/admin/dashboard');
       } else {
         console.log('Login failed with result:', loginResult);
@@ -119,6 +116,7 @@ export default function AdminLoginScreen() {
         setRequiresTwoFactor(false);
         setTwoFactorCode('');
         setCodeExpiry(0);
+        setLoginStep('credentials');
         // Error message is already shown by the auth store
       }
     } catch (error) {
@@ -127,6 +125,7 @@ export default function AdminLoginScreen() {
       setRequiresTwoFactor(false);
       setTwoFactorCode('');
       setCodeExpiry(0);
+      setLoginStep('credentials');
       Alert.alert('Error', 'Login failed. Please try again.');
     }
   };
@@ -157,7 +156,6 @@ export default function AdminLoginScreen() {
     try {
       console.log('Attempting 2FA login with code:', twoFactorCode.trim());
       console.log('Email:', email.trim());
-      console.log('Password length:', password.length);
       
       // Attempt full login with 2FA code
       const loginResult = await login(email.trim(), password, twoFactorCode.trim());
@@ -166,21 +164,21 @@ export default function AdminLoginScreen() {
       if (loginResult === true) {
         console.log('2FA login successful, redirecting to dashboard');
         
-        // Reset all state first
+        // Reset all state
         setTwoFactorAttempts(0);
         setIsLocked(false);
         setLockoutTime(0);
         setCodeExpiry(0);
         setRequiresTwoFactor(false);
         setTwoFactorCode('');
+        setLoginStep('credentials');
+        
+        // Clear form data
         setEmail('');
         setPassword('');
         
-        // Small delay to ensure state is clean before redirect
-        setTimeout(() => {
-          console.log('Redirecting to admin dashboard...');
-          router.replace('/admin/dashboard');
-        }, 100);
+        // Redirect to dashboard
+        router.replace('/admin/dashboard');
       } else {
         console.log('2FA login failed - invalid code');
         
@@ -228,6 +226,7 @@ export default function AdminLoginScreen() {
     setCodeExpiry(0);
     setIsLocked(false);
     setLockoutTime(0);
+    setLoginStep('credentials');
   };
 
   const formatTime = (seconds: number): string => {
@@ -256,23 +255,23 @@ export default function AdminLoginScreen() {
           {/* Debug info */}
           {__DEV__ && (
             <View style={styles.debugContainer}>
+              <Text style={styles.debugText}>Debug: loginStep = {loginStep}</Text>
               <Text style={styles.debugText}>Debug: requiresTwoFactor = {requiresTwoFactor.toString()}</Text>
               <Text style={styles.debugText}>Debug: codeExpiry = {codeExpiry}</Text>
               <Text style={styles.debugText}>Debug: email = {email}</Text>
               <Text style={styles.debugText}>Debug: isLocked = {isLocked.toString()}</Text>
               <Text style={styles.debugText}>Debug: attempts = {twoFactorAttempts}</Text>
               <Text style={styles.debugText}>Debug: isLoading = {isLoading.toString()}</Text>
-              <Text style={styles.debugText}>Debug: password length = {password.length}</Text>
-              {requiresTwoFactor && (
+              {loginStep === '2fa' && (
                 <Text style={[styles.debugText, { color: 'green', fontWeight: 'bold' as const }]}>✅ 2FA SCREEN SHOWING</Text>
               )}
-              {!requiresTwoFactor && (
+              {loginStep === 'credentials' && (
                 <Text style={[styles.debugText, { color: 'red', fontWeight: 'bold' as const }]}>🔐 LOGIN SCREEN SHOWING</Text>
               )}
             </View>
           )}
           
-          {!requiresTwoFactor ? (
+          {loginStep === 'credentials' ? (
             // Step 1: Email and Password
             <>
               <View style={styles.inputContainer}>
@@ -397,7 +396,7 @@ export default function AdminLoginScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                <View style={styles.spacer}></View>
+                <View style={styles.spacer} />
 
                 <TouchableOpacity
                   style={styles.backButton}
