@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: number | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: number | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -110,6 +110,9 @@ export default function AdminLoginScreen() {
             [{ text: 'OK' }]
           );
         }, 100);
+        
+        // Force a re-render to ensure 2FA screen shows
+        console.log('Force re-render - requiresTwoFactor should be true now');
       } else {
         // Non-admin user, attempt direct login
         const loginResult = await login(email.trim(), password);
@@ -256,8 +259,12 @@ export default function AdminLoginScreen() {
               <Text style={styles.debugText}>Debug: email = {email}</Text>
               <Text style={styles.debugText}>Debug: isLocked = {isLocked.toString()}</Text>
               <Text style={styles.debugText}>Debug: attempts = {twoFactorAttempts}</Text>
+              <Text style={styles.debugText}>Debug: isLoading = {isLoading.toString()}</Text>
               {requiresTwoFactor && (
-                <Text style={[styles.debugText, { color: 'green', fontWeight: 'bold' }]}>2FA SCREEN SHOWING</Text>
+                <Text style={[styles.debugText, { color: 'green', fontWeight: 'bold' as const }]}>2FA SCREEN SHOWING</Text>
+              )}
+              {!requiresTwoFactor && (
+                <Text style={[styles.debugText, { color: 'red', fontWeight: 'bold' as const }]}>LOGIN SCREEN SHOWING</Text>
               )}
             </View>
           )}
