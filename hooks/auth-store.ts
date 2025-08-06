@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 import { User, AdminRole, AdminPermission, SecuritySettings, AuditLogEntry } from '@/types';
 import { mockUsers } from '@/mocks/users';
+import { apiService } from '@/services/api';
 
 // In a real app, this would be replaced with actual authentication logic
 const STORAGE_KEY = 'agritrader-auth';
@@ -139,6 +140,8 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       await new Promise(resolve => setTimeout(resolve, 1000));
       
       // Find user
+      console.log('🔐 AUTH STORE: Looking for user with email:', email);
+      console.log('🔐 AUTH STORE: Available users:', mockUsers.map(u => ({ email: u.email, role: u.role })));
       const foundUser = mockUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
       console.log('🔐 AUTH STORE: Found user:', foundUser ? foundUser.email : 'NOT FOUND');
       
@@ -155,6 +158,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         { email: 'superadmin@agritrader.com', password: 'superpass123' }
       ];
       
+      console.log('🔐 AUTH STORE: Validating password for:', email);
       const isValidPassword = validCredentials.some(cred => 
         cred.email.toLowerCase() === email.toLowerCase() && cred.password === password
       );
@@ -187,9 +191,12 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       console.log('🔐 AUTH STORE: User role:', foundUser.role);
       console.log('🔐 AUTH STORE: 2FA required:', securitySettings.twoFactorRequired);
       console.log('🔐 AUTH STORE: Is admin/superadmin:', foundUser.role === 'admin' || foundUser.role === 'superadmin');
+      console.log('🔐 AUTH STORE: 2FA condition check:', (foundUser.role === 'admin' || foundUser.role === 'superadmin') && securitySettings.twoFactorRequired);
       
       // Check 2FA for admin users
       if ((foundUser.role === 'admin' || foundUser.role === 'superadmin') && securitySettings.twoFactorRequired) {
+        console.log('🔐 AUTH STORE: Entering 2FA check block');
+        
         if (!twoFactorCode) {
           console.log('🔐 AUTH STORE: 2FA required, no code provided - returning requires_2fa');
           // Log 2FA requirement
@@ -203,9 +210,33 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         
         console.log('🔐 AUTH STORE: Verifying 2FA code:', twoFactorCode);
         
-        // Verify 2FA code
-        if (twoFactorCode !== '123456') { // Mock 2FA code
-          console.log('🔐 AUTH STORE: Invalid 2FA code');
+        try {
+          // Call backend to verify OTP
+          const otpResponse = await apiService.verifyOTP(email, twoFactorCode);
+          console.log('🔐 AUTH STORE: OTP verification response:', otpResponse);
+          
+          if (otpResponse.success) {
+            console.log('🔐 AUTH STORE: 2FA code valid');
+            
+            // Log successful 2FA
+            await logAuditEvent('2fa_success', foundUser.id, foundUser.role, {
+              email: foundUser.email,
+              ipAddress: '127.0.0.1',
+              timestamp: new Date().toISOString()
+            });
+          } else {
+            console.log('🔐 AUTH STORE: Invalid 2FA code');
+            await recordFailed2FA(email);
+            await logAuditEvent('2fa_failed', foundUser.id, foundUser.role, {
+              email: foundUser.email,
+              code: twoFactorCode,
+              ipAddress: '127.0.0.1',
+              timestamp: new Date().toISOString()
+            });
+            return false;
+          }
+        } catch (error) {
+          console.log('🔐 AUTH STORE: OTP verification failed:', error);
           await recordFailed2FA(email);
           await logAuditEvent('2fa_failed', foundUser.id, foundUser.role, {
             email: foundUser.email,
@@ -215,15 +246,8 @@ export const [AuthContext, useAuth] = createContextHook(() => {
           });
           return false;
         }
-        
-        console.log('🔐 AUTH STORE: 2FA code valid');
-        
-        // Log successful 2FA
-        await logAuditEvent('2fa_success', foundUser.id, foundUser.role, {
-          email: foundUser.email,
-          ipAddress: '127.0.0.1',
-          timestamp: new Date().toISOString()
-        });
+      } else {
+        console.log('🔐 AUTH STORE: Skipping 2FA check - not admin or 2FA not required');
       }
       
       console.log('🔐 AUTH STORE: Login successful, setting user state');
@@ -273,44 +297,76 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     }
   };
 
+  // Generate OTP for admin login
+  const generateOTP = async (email: string, password: string) => {
+    try {
+      console.log('🔐 AUTH STORE: Generating OTP for:', email);
+      const response = await apiService.generateOTP(email, password);
+      console.log('🔐 AUTH STORE: OTP generation response:', response);
+      return response;
+    } catch (error) {
+      console.error('🔐 AUTH STORE: OTP generation failed:', error);
+      throw error;
+    }
+  };
+
+  // Resend OTP for admin login
+  const resendOTP = async (email: string, password: string) => {
+    try {
+      console.log('🔐 AUTH STORE: Resending OTP for:', email);
+      const response = await apiService.resendOTP(email, password);
+      console.log('🔐 AUTH STORE: OTP resend response:', response);
+      return response;
+    } catch (error) {
+      console.error('🔐 AUTH STORE: OTP resend failed:', error);
+      throw error;
+    }
+  };
+
   const register = async (
     email: string, 
     password: string, 
     name: string, 
-    phone?: string, 
+    phone?: string,
     location?: string
   ) => {
     try {
       setIsLoading(true);
       
-      // Simulate API call delay
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
       // Check if user already exists
       const existingUser = mockUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
       if (existingUser) {
-        Alert.alert('Error', 'Email already in use');
+        Alert.alert('Error', 'User with this email already exists');
         return false;
       }
       
-      // In a real app, this would create a user in the database
+      // Create new user
       const newUser: User = {
-        id: `user_${Date.now()}`,
+        id: (mockUsers.length + 1).toString(),
         email,
         name,
-        phone,
-        location,
+        phone: phone || '',
+        location: location || '',
         role: 'user',
         createdAt: new Date().toISOString()
       };
       
-      setUser(newUser);
-      setIsAuthenticated(true);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
+      // In a real app, you would save to database
+      console.log('🔐 AUTH STORE: Created new user:', newUser);
+      
+      // Log registration
+      await logAuditEvent('user_registration', newUser.id, newUser.role, {
+        email: newUser.email,
+        registrationTime: new Date().toISOString(),
+        ipAddress: '127.0.0.1',
+        userAgent: 'AgriTrader Mobile App'
+      });
+      
+      Alert.alert('Success', 'Account created successfully! Please log in.');
       return true;
     } catch (error) {
-      console.error('Registration error:', error);
-      Alert.alert('Error', 'Failed to register. Please try again.');
+      console.error('🔐 AUTH STORE: Registration error:', error);
+      Alert.alert('Error', 'Failed to create account. Please try again.');
       return false;
     } finally {
       setIsLoading(false);
@@ -319,19 +375,24 @@ export const [AuthContext, useAuth] = createContextHook(() => {
 
   const logout = async () => {
     try {
-      // Log logout event
+      console.log('🔐 AUTH STORE: Logging out user');
+      
       if (user) {
         await logAuditEvent('user_logout', user.id, user.role, {
           email: user.email,
-          logoutTime: new Date().toISOString()
+          logoutTime: new Date().toISOString(),
+          ipAddress: '127.0.0.1',
+          userAgent: 'AgriTrader Mobile App'
         });
       }
       
-      await AsyncStorage.removeItem(STORAGE_KEY);
       setUser(null);
       setIsAuthenticated(false);
+      await AsyncStorage.removeItem(STORAGE_KEY);
+      
+      console.log('🔐 AUTH STORE: Logout complete');
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error('🔐 AUTH STORE: Logout error:', error);
     }
   };
 
@@ -339,69 +400,68 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     try {
       if (!user) return false;
       
-      const newUser = { ...user, ...updatedUser };
-      setUser(newUser);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUser));
+      const newUserData = { ...user, ...updatedUser };
+      setUser(newUserData);
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newUserData));
+      
+      await logAuditEvent('profile_updated', user.id, user.role, {
+        email: user.email,
+        updateTime: new Date().toISOString(),
+        updatedFields: Object.keys(updatedUser)
+      });
+      
       return true;
     } catch (error) {
-      console.error('Update profile error:', error);
+      console.error('Failed to update profile:', error);
       return false;
     }
   };
 
   const recordFailedLogin = async (email: string, reason: string = 'invalid_credentials') => {
-    const normalizedEmail = email.toLowerCase();
     const now = new Date().toISOString();
-    const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now, twoFactorAttempts: 0 };
+    const normalizedEmail = email.toLowerCase();
+    const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now };
     
     const newCount = currentAttempts.count + 1;
     const isLocked = newCount >= securitySettings.maxLoginAttempts;
     const lockoutEnd = isLocked ? new Date(Date.now() + securitySettings.lockoutDuration * 60 * 1000).toISOString() : undefined;
     
-    const updatedAttempts = {
+    setLoginAttempts({
       ...loginAttempts,
       [normalizedEmail]: {
-        ...currentAttempts,
         count: newCount,
         lastAttempt: now,
         lockedUntil: lockoutEnd
       }
-    };
+    });
     
-    setLoginAttempts(updatedAttempts);
-    
-    // Log failed attempt
-    await logAuditEvent('login_failed', 'unknown', 'unknown', {
+    // Log failed login attempt
+    await logAuditEvent('login_attempt_failed', 'unknown', 'unknown', {
       email,
       reason,
       attemptCount: newCount,
       isLocked,
-      lockoutEnd,
-      ipAddress: '127.0.0.1',
-      timestamp: now
+      lockoutEnd
     });
   };
-  
+
   const recordFailed2FA = async (email: string) => {
-    const normalizedEmail = email.toLowerCase();
     const now = new Date().toISOString();
+    const normalizedEmail = email.toLowerCase();
     const currentAttempts = loginAttempts[normalizedEmail] || { count: 0, lastAttempt: now, twoFactorAttempts: 0 };
     
     const newTwoFactorCount = (currentAttempts.twoFactorAttempts || 0) + 1;
     const isTwoFactorLocked = newTwoFactorCount >= 3; // 3 attempts for 2FA
     const twoFactorLockoutEnd = isTwoFactorLocked ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : undefined; // 5 minutes
     
-    const updatedAttempts = {
+    setLoginAttempts({
       ...loginAttempts,
       [normalizedEmail]: {
         ...currentAttempts,
         twoFactorAttempts: newTwoFactorCount,
         twoFactorLockedUntil: twoFactorLockoutEnd,
-        lastAttempt: now
       }
-    };
-    
-    setLoginAttempts(updatedAttempts);
+    });
     
     // Log failed 2FA attempt
     await logAuditEvent('2fa_attempt_failed', 'unknown', 'unknown', {
@@ -409,44 +469,46 @@ export const [AuthContext, useAuth] = createContextHook(() => {
       attemptCount: newTwoFactorCount,
       isLocked: isTwoFactorLocked,
       lockoutEnd: twoFactorLockoutEnd,
-      ipAddress: '127.0.0.1',
-      timestamp: now
     });
   };
-  
+
   const updateLastLogin = async (userId: string) => {
-    if (user && user.id === userId) {
-      const updatedUser = {
-        ...user,
-        lastLogin: new Date().toISOString()
-      };
-      setUser(updatedUser);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedUser));
+    try {
+      // In a real app, this would update the database
+      console.log('🔐 AUTH STORE: Updated last login for user:', userId);
+    } catch (error) {
+      console.error('Failed to update last login:', error);
     }
   };
-  
+
   const logAuditEvent = async (
     action: string,
     performedBy: string,
     performedByRole: string,
     details: Record<string, any>
   ) => {
-    const auditEntry: AuditLogEntry = {
-      id: `audit_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      timestamp: new Date().toISOString(),
-      action,
-      performedBy,
-      performedByRole,
-      details,
-      ipAddress: '127.0.0.1', // In a real app, get actual IP
-      userAgent: 'AgriTrader Mobile App'
-    };
-    
-    const updatedLog = [auditEntry, ...auditLog].slice(0, 1000); // Keep last 1000 entries
-    setAuditLog(updatedLog);
-    await AsyncStorage.setItem('audit-log', JSON.stringify(updatedLog));
+    try {
+      const auditEntry: AuditLogEntry = {
+        id: Date.now().toString(),
+        action,
+        performedBy,
+        performedByRole,
+        details,
+        timestamp: new Date().toISOString(),
+        ipAddress: details.ipAddress || '127.0.0.1',
+        userAgent: details.userAgent || 'AgriTrader Mobile App'
+      };
+      
+      const updatedLog = [...auditLog, auditEntry];
+      setAuditLog(updatedLog);
+      await AsyncStorage.setItem('audit-log', JSON.stringify(updatedLog));
+      
+      console.log('🔐 AUTH STORE: Audit log entry:', auditEntry);
+    } catch (error) {
+      console.error('Failed to log audit event:', error);
+    }
   };
-  
+
   const getDefaultAdminRoles = (): AdminRole[] => {
     return [
       {
@@ -454,111 +516,104 @@ export const [AuthContext, useAuth] = createContextHook(() => {
         name: 'Super Administrator',
         description: 'Full system access with all permissions',
         isActive: true,
-        permissions: [
-          { id: 'all', name: 'All Permissions', resource: '*', action: 'create', description: 'Full system access' },
-          { id: 'all_read', name: 'All Read', resource: '*', action: 'read', description: 'Read all resources' },
-          { id: 'all_update', name: 'All Update', resource: '*', action: 'update', description: 'Update all resources' },
-          { id: 'all_delete', name: 'All Delete', resource: '*', action: 'delete', description: 'Delete all resources' },
-          { id: 'all_approve', name: 'All Approve', resource: '*', action: 'approve', description: 'Approve all actions' },
-          { id: 'all_reject', name: 'All Reject', resource: '*', action: 'reject', description: 'Reject all actions' },
-          { id: 'all_suspend', name: 'All Suspend', resource: '*', action: 'suspend', description: 'Suspend users and transactions' }
-        ],
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        permissions: [
+          { id: 'users_all', name: 'All Users', resource: 'users', action: 'create', description: 'Full user management' },
+          { id: 'listings_all', name: 'All Listings', resource: 'listings', action: 'create', description: 'Full listing management' },
+          { id: 'payments_all', name: 'All Payments', resource: 'payments', action: 'create', description: 'Full payment management' },
+          { id: 'admin_all', name: 'All Admin', resource: 'admin', action: 'create', description: 'Full admin access' },
+          { id: 'audit_read', name: 'Read Audit', resource: 'audit', action: 'read', description: 'View audit logs' },
+          { id: 'settings_all', name: 'All Settings', resource: 'settings', action: 'create', description: 'Full settings management' }
+        ]
       },
       {
         id: 'admin',
         name: 'Administrator',
         description: 'Standard admin access with most permissions',
         isActive: true,
-        permissions: [
-          { id: 'listings_read', name: 'Read Listings', resource: 'listings', action: 'read', description: 'View all listings' },
-          { id: 'listings_update', name: 'Update Listings', resource: 'listings', action: 'update', description: 'Edit listings' },
-          { id: 'listings_delete', name: 'Delete Listings', resource: 'listings', action: 'delete', description: 'Remove listings' },
-          { id: 'users_read', name: 'Read Users', resource: 'users', action: 'read', description: 'View user profiles' },
-          { id: 'users_suspend', name: 'Suspend Users', resource: 'users', action: 'suspend', description: 'Suspend user accounts' },
-          { id: 'transactions_read', name: 'Read Transactions', resource: 'transactions', action: 'read', description: 'View transactions' },
-          { id: 'escrow_approve', name: 'Approve Escrow', resource: 'escrow', action: 'approve', description: 'Approve escrow releases' },
-          { id: 'disputes_read', name: 'Read Disputes', resource: 'disputes', action: 'read', description: 'View payment disputes' },
-          { id: 'disputes_update', name: 'Resolve Disputes', resource: 'disputes', action: 'update', description: 'Resolve payment disputes' }
-        ],
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        permissions: [
+          { id: 'users_read', name: 'Read Users', resource: 'users', action: 'read', description: 'View user profiles' },
+          { id: 'users_update', name: 'Update Users', resource: 'users', action: 'update', description: 'Update user information' },
+          { id: 'listings_all', name: 'All Listings', resource: 'listings', action: 'create', description: 'Full listing management' },
+          { id: 'payments_read', name: 'Read Payments', resource: 'payments', action: 'read', description: 'View payment information' },
+          { id: 'payments_update', name: 'Update Payments', resource: 'payments', action: 'update', description: 'Update payment status' },
+          { id: 'admin_read', name: 'Read Admin', resource: 'admin', action: 'read', description: 'View admin information' },
+          { id: 'admin_update', name: 'Update Admin', resource: 'admin', action: 'update', description: 'Update admin settings' },
+          { id: 'audit_read', name: 'Read Audit', resource: 'audit', action: 'read', description: 'View audit logs' },
+          { id: 'settings_read', name: 'Read Settings', resource: 'settings', action: 'read', description: 'View system settings' },
+          { id: 'settings_update', name: 'Update Settings', resource: 'settings', action: 'update', description: 'Update system settings' }
+        ]
       },
       {
         id: 'moderator',
-        name: 'Moderator',
+        name: 'Content Moderator',
         description: 'Limited admin access for content moderation',
         isActive: true,
-        permissions: [
-          { id: 'listings_read', name: 'Read Listings', resource: 'listings', action: 'read', description: 'View all listings' },
-          { id: 'listings_update', name: 'Update Listings', resource: 'listings', action: 'update', description: 'Edit listings' },
-          { id: 'users_read', name: 'Read Users', resource: 'users', action: 'read', description: 'View user profiles' },
-          { id: 'reports_read', name: 'Read Reports', resource: 'reports', action: 'read', description: 'View user reports' },
-          { id: 'reports_update', name: 'Handle Reports', resource: 'reports', action: 'update', description: 'Process user reports' }
-        ],
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        permissions: [
+          { id: 'listings_read', name: 'Read Listings', resource: 'listings', action: 'read', description: 'View listings' },
+          { id: 'listings_update', name: 'Update Listings', resource: 'listings', action: 'update', description: 'Update listings' },
+          { id: 'users_read', name: 'Read Users', resource: 'users', action: 'read', description: 'View user profiles' },
+          { id: 'audit_read', name: 'Read Audit', resource: 'audit', action: 'read', description: 'View audit logs' }
+        ]
       }
     ];
   };
-  
+
   const hasPermission = (resource: string, action: string): boolean => {
-    if (!user || !isAuthenticated) return false;
+    if (!user) return false;
     
     // Superadmin has all permissions
     if (user.role === 'superadmin') return true;
     
-    // Find user's role
+    // Check role-based permissions
     const userRole = adminRoles.find(role => role.id === user.role);
-    if (!userRole || !userRole.isActive) return false;
+    if (!userRole) return false;
     
-    // Check specific permission
-    return userRole.permissions.some(permission => 
-      (permission.resource === resource || permission.resource === '*') &&
-      (permission.action === action || permission.id === 'all')
-    );
+    const permission = userRole.permissions.find(p => p.resource === resource && p.action === action);
+    return !!permission;
   };
-  
+
   const canAccessEscrowAdmin = (): boolean => {
-    return hasPermission('escrow', 'read') || hasPermission('transactions', 'read');
+    return hasPermission('payments', 'read') || user?.role === 'superadmin';
   };
-  
+
   const canApproveEscrow = (): boolean => {
-    return hasPermission('escrow', 'approve');
+    return hasPermission('payments', 'update') || user?.role === 'superadmin';
   };
-  
+
   const canSuspendUsers = (): boolean => {
-    return hasPermission('users', 'suspend');
+    return hasPermission('users', 'update') || user?.role === 'superadmin';
   };
-  
+
   const suspendUser = async (userId: string, reason: string, duration: number) => {
-    if (!canSuspendUsers()) {
-      Alert.alert('Access Denied', 'You do not have permission to suspend users');
-      return false;
-    }
-    
     try {
-      const suspendedUntil = new Date(Date.now() + duration * 24 * 60 * 60 * 1000).toISOString();
+      if (!canSuspendUsers()) {
+        throw new Error('Insufficient permissions');
+      }
       
-      // In a real app, this would update the user in the database
-      // For now, we'll just log the action
-      await logAuditEvent('user_suspended', user?.id || 'unknown', user?.role || 'unknown', {
-        targetUserId: userId,
+      // In a real app, this would update the database
+      console.log('🔐 AUTH STORE: Suspending user:', userId, 'for', duration, 'minutes');
+      
+      await logAuditEvent('user_suspended', user!.id, user!.role, {
+        suspendedUserId: userId,
         reason,
-        suspendedUntil,
-        duration
+        duration,
+        suspendedBy: user!.email,
+        timestamp: new Date().toISOString()
       });
       
-      Alert.alert('Success', `User suspended until ${new Date(suspendedUntil).toLocaleDateString()}`);
       return true;
     } catch (error) {
-      console.error('Error suspending user:', error);
-      Alert.alert('Error', 'Failed to suspend user');
+      console.error('Failed to suspend user:', error);
       return false;
     }
   };
-  
+
   return {
     user,
     isLoading,
@@ -567,14 +622,16 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     securitySettings,
     auditLog,
     login,
+    generateOTP,
+    resendOTP,
     register,
     logout,
     updateProfile,
-    logAuditEvent,
     hasPermission,
     canAccessEscrowAdmin,
     canApproveEscrow,
     canSuspendUsers,
-    suspendUser
+    suspendUser,
+    logAuditEvent
   };
 });

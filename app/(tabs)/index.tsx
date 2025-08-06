@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Plus } from 'lucide-react-native';
@@ -13,7 +13,8 @@ export default function HomeScreen() {
   const router = useRouter();
   const { isAuthenticated, user } = useAuth();
   const { listings, updateFilters, resetFilters } = useListings();
-  
+  const [showAdmin, setShowAdmin] = useState(false);
+
   useEffect(() => {
     // Reset filters when entering home screen
     resetFilters();
@@ -43,9 +44,11 @@ export default function HomeScreen() {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
-        <Text style={styles.welcomeText}>
-          Welcome{user ? `, ${user.name.split(' ')[0]}` : ''}!
-        </Text>
+        <TouchableOpacity onLongPress={() => setShowAdmin(true)} activeOpacity={1}>
+          <Text style={styles.welcomeText}>
+            Welcome{user ? `, ${user.name.split(' ')[0]}` : ''}!
+          </Text>
+        </TouchableOpacity>
         <Text style={styles.subtitle}>
           Find and trade pets, livestock, and exotic animals with trusted sellers
         </Text>
@@ -61,6 +64,13 @@ export default function HomeScreen() {
             onPress={navigateToLogin} 
             style={styles.authButton}
           />
+          {showAdmin && (
+            <Button 
+              title="🔐 Admin Login" 
+              onPress={() => router.push('/admin/login')} 
+              style={[styles.authButton, { marginTop: 10, backgroundColor: '#ff6b6b' }]}
+            />
+          )}
         </View>
       )}
 
