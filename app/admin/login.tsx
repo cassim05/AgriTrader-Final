@@ -397,7 +397,7 @@ export default function AdminLoginScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                <View style={styles.spacer} />
+                <View style={styles.spacer}></View>
 
                 <TouchableOpacity
                   style={styles.backButton}
