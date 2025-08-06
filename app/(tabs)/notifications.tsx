@@ -172,7 +172,7 @@ export default function NotificationsScreen() {
       <Bell size={64} color={Colors.textLight} />
       <Text style={styles.emptyTitle}>No Notifications</Text>
       <Text style={styles.emptyMessage}>
-        You're all caught up! New notifications will appear here.
+        You&apos;re all caught up! New notifications will appear here.
       </Text>
     </View>
   );
