@@ -94,7 +94,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
     }
   };
 
-  const login = async (email: string, password: string, twoFactorCode?: string) => {
+  const login = async (email: string, password: string, twoFactorCode?: string): Promise<boolean | 'requires_2fa'> => {
     try {
       setIsLoading(true);
       
@@ -183,7 +183,7 @@ export const [AuthContext, useAuth] = createContextHook(() => {
             ipAddress: '127.0.0.1',
             timestamp: new Date().toISOString()
           });
-          return false; // Don't show alert here, let the UI handle it
+          return 'requires_2fa'; // Return special value to indicate 2FA is required
         }
         
         // Verify 2FA code

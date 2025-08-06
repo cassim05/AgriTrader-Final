@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -78,22 +78,13 @@ export default function AdminLoginScreen() {
     try {
       console.log('Attempting initial login for:', email.trim());
       
-      // First validate credentials
-      const isValidCredentials = await validateCredentials(email.trim(), password);
+      // Try login to check if 2FA is required
+      const loginResult = await login(email.trim(), password);
       
-      if (!isValidCredentials) {
-        Alert.alert('Error', 'Invalid email or password');
-        return;
-      }
-      
-      console.log('Credentials validated successfully');
-      
-      // Check if this is an admin user that requires 2FA
-      if (email.toLowerCase().includes('admin')) {
-        console.log('Admin user detected, requiring 2FA');
-        console.log('Setting requiresTwoFactor to true');
+      if (loginResult === 'requires_2fa') {
+        console.log('2FA required, showing 2FA screen');
         
-        // For admin users, always require 2FA after credential validation
+        // Set up 2FA screen
         setRequiresTwoFactor(true);
         setCodeExpiry(300); // 5 minutes
         setTwoFactorCode(''); // Clear any previous code
@@ -110,17 +101,12 @@ export default function AdminLoginScreen() {
             [{ text: 'OK' }]
           );
         }, 100);
-        
-        // Force a re-render to ensure 2FA screen shows
-        console.log('Force re-render - requiresTwoFactor should be true now');
+      } else if (loginResult === true) {
+        console.log('Login successful, redirecting to dashboard');
+        router.replace('/admin/dashboard');
       } else {
-        // Non-admin user, attempt direct login
-        const loginResult = await login(email.trim(), password);
-        if (loginResult) {
-          router.replace('/admin/dashboard');
-        } else {
-          Alert.alert('Error', 'Login failed. Please try again.');
-        }
+        console.log('Login failed');
+        // Error message is already shown by the auth store
       }
     } catch (error) {
       console.error('Login error:', error);
@@ -128,17 +114,7 @@ export default function AdminLoginScreen() {
     }
   };
 
-  const validateCredentials = async (email: string, password: string): Promise<boolean> => {
-    // Simulate credential validation
-    const validCredentials = [
-      { email: 'admin@agritrader.com', password: 'password123' },
-      { email: 'superadmin@agritrader.com', password: 'superpass123' }
-    ];
-    
-    return validCredentials.some(cred => 
-      cred.email.toLowerCase() === email.toLowerCase() && cred.password === password
-    );
-  };
+
 
   const handleTwoFactorLogin = async () => {
     if (isLocked) {
@@ -167,9 +143,9 @@ export default function AdminLoginScreen() {
       console.log('Password length:', password.length);
       
       // Attempt full login with 2FA code
-      const success = await login(email.trim(), password, twoFactorCode.trim());
+      const loginResult = await login(email.trim(), password, twoFactorCode.trim());
       
-      if (success) {
+      if (loginResult === true) {
         console.log('Login successful, redirecting to dashboard');
         // Reset all state and redirect
         setTwoFactorAttempts(0);
