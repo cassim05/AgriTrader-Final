@@ -606,6 +606,7 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     fontSize: 14,
     fontWeight: '500',
+    marginLeft: 6,
   },
   secondaryButtonTextDisabled: {
     color: Colors.textLight,
