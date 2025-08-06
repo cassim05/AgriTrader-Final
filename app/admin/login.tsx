@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: NodeJS.Timeout | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: NodeJS.Timeout | undefined;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -486,8 +486,7 @@ const styles = StyleSheet.create({
   },
   codeInput: {
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-    fontWeight: '600',
-    fontSize: 18,
+    fontWeight: '600' as const,
     letterSpacing: 4,
   },
   inputDisabled: {
