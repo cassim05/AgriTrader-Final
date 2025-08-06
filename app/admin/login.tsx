@@ -32,7 +32,7 @@ export default function AdminLoginScreen() {
 
   // Timer effects
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (lockoutTime > 0) {
       interval = setInterval(() => {
         setLockoutTime(prev => {
@@ -51,7 +51,7 @@ export default function AdminLoginScreen() {
   }, [lockoutTime]);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
+    let interval: NodeJS.Timeout | undefined;
     if (codeExpiry > 0) {
       interval = setInterval(() => {
         setCodeExpiry(prev => {
@@ -91,25 +91,32 @@ export default function AdminLoginScreen() {
       // Check if this is an admin user that requires 2FA
       if (email.toLowerCase().includes('admin')) {
         console.log('Admin user detected, requiring 2FA');
-        console.log('Current requiresTwoFactor state:', requiresTwoFactor);
         
-        // Set 2FA required state
-        setRequiresTwoFactor(true);
-        setCodeExpiry(300); // 5 minutes
-        setTwoFactorCode(''); // Clear any previous code
-        setTwoFactorAttempts(0); // Reset attempts
-        setIsLocked(false); // Ensure not locked
+        // Try login without 2FA first to trigger the 2FA requirement
+        const loginResult = await login(email.trim(), password);
         
-        console.log('2FA state updated - requiresTwoFactor should now be true');
-        
-        // Small delay to ensure state update, then show success message
-        setTimeout(() => {
-          Alert.alert(
-            '2FA Required', 
-            'Credentials verified! Please enter your 6-digit verification code to complete login.',
-            [{ text: 'OK' }]
-          );
-        }, 100);
+        if (!loginResult) {
+          // Login failed, which means 2FA is required for admin users
+          console.log('2FA required, showing 2FA screen');
+          setRequiresTwoFactor(true);
+          setCodeExpiry(300); // 5 minutes
+          setTwoFactorCode(''); // Clear any previous code
+          setTwoFactorAttempts(0); // Reset attempts
+          setIsLocked(false); // Ensure not locked
+          
+          // Show success message after state update
+          setTimeout(() => {
+            Alert.alert(
+              '2FA Required', 
+              'Credentials verified! Please enter your 6-digit verification code to complete login.',
+              [{ text: 'OK' }]
+            );
+          }, 100);
+        } else {
+          // Login succeeded without 2FA (shouldn't happen for admin users)
+          console.log('Login succeeded without 2FA, redirecting');
+          router.replace('/admin/dashboard');
+        }
       } else {
         // Non-admin user, attempt direct login
         const loginResult = await login(email.trim(), password);
@@ -251,10 +258,12 @@ export default function AdminLoginScreen() {
         <View style={styles.form}>
           {/* Debug info */}
           {__DEV__ && (
-            <View style={{ padding: 10, backgroundColor: '#f0f0f0', marginBottom: 10, borderRadius: 5 }}>
-              <Text style={{ fontSize: 12, color: '#666' }}>Debug: requiresTwoFactor = {requiresTwoFactor.toString()}</Text>
-              <Text style={{ fontSize: 12, color: '#666' }}>Debug: codeExpiry = {codeExpiry}</Text>
-              <Text style={{ fontSize: 12, color: '#666' }}>Debug: email = {email}</Text>
+            <View style={styles.debugContainer}>
+              <Text style={styles.debugText}>Debug: requiresTwoFactor = {requiresTwoFactor.toString()}</Text>
+              <Text style={styles.debugText}>Debug: codeExpiry = {codeExpiry}</Text>
+              <Text style={styles.debugText}>Debug: email = {email}</Text>
+              <Text style={styles.debugText}>Debug: isLocked = {isLocked.toString()}</Text>
+              <Text style={styles.debugText}>Debug: attempts = {twoFactorAttempts}</Text>
             </View>
           )}
           
@@ -635,5 +644,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.info,
     marginBottom: 4,
+  },
+  debugContainer: {
+    padding: 10,
+    backgroundColor: '#f0f0f0',
+    marginBottom: 10,
+    borderRadius: 5,
+  },
+  debugText: {
+    fontSize: 12,
+    color: '#666',
   },
 });
